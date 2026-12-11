@@ -1,4 +1,9 @@
 # File: ai_assistant.py
+# Bilingual (Thai / English) version
+# - System instructions are written in English (suitable for reporting in a manuscript)
+# - The NRLS & HRMS knowledge base is kept exactly as the official Thai source
+# - Output language follows the language of the incident description
+#   (Thai input -> Thai report, English input -> English report)
 
 # ==============================================================================
 # IMPORT LIBRARIES
@@ -15,149 +20,270 @@ try:
 except ImportError:
     genai = None
 
+
+# ==============================================================================
+# LANGUAGE DETECTION
+# ==============================================================================
+THAI_CHAR_PATTERN = re.compile(r"[฀-๿]")
+LATIN_CHAR_PATTERN = re.compile(r"[A-Za-z]")
+
+# Thai clinical notes usually contain many English medical terms,
+# so a fairly low share of Thai letters is enough to treat the text as Thai.
+THAI_RATIO_THRESHOLD = 0.20
+
+
+def detect_language(text: str) -> str:
+    """
+    Detect the language of the incident description.
+    Returns "th" for Thai and "en" for English.
+    """
+    thai_count = len(THAI_CHAR_PATTERN.findall(text or ""))
+    latin_count = len(LATIN_CHAR_PATTERN.findall(text or ""))
+    total = thai_count + latin_count
+
+    if total == 0:
+        return "th"  # default for empty / symbol-only input
+
+    return "th" if thai_count / total >= THAI_RATIO_THRESHOLD else "en"
+
+
+def resolve_language(incident_description: str, language: str | None = None) -> str:
+    """Use the explicit language if given ("th"/"en"), otherwise auto-detect."""
+    if language and language.lower() in ("th", "en"):
+        return language.lower()
+    return detect_language(incident_description)
+
+
+# ==============================================================================
+# UI / SYSTEM MESSAGES (bilingual)
+# ==============================================================================
+MESSAGES = {
+    "no_library": {
+        "th": "ขออภัยครับ ไลบรารี google.generativeai ไม่ได้ถูกติดตั้ง",
+        "en": "Sorry, the google.generativeai library is not installed.",
+    },
+    "no_api_key": {
+        "th": "ไม่พบ GEMINI_API_KEY ใน Environment Variables กรุณาตั้งค่า GEMINI_API_KEY ใน Render ก่อนใช้งาน",
+        "en": "GEMINI_API_KEY was not found in the environment variables. Please set GEMINI_API_KEY in Render before use.",
+    },
+    "no_model": {
+        "th": "ไม่พบชื่อ Gemini model ที่สามารถใช้งานได้ กรุณาตั้งค่า GEMINI_MODEL_PRIMARY",
+        "en": "No usable Gemini model name was found. Please set GEMINI_MODEL_PRIMARY.",
+    },
+    "empty_response": {
+        "th": "ไม่มีข้อความตอบกลับ",
+        "en": "empty response",
+    },
+    "all_failed": {
+        "th": "ขออภัยค่ะ ระบบไม่สามารถเชื่อมต่อ Gemini API ได้หลังจากลอง fallback ทั้งหมดแล้ว\n\nรายการ error ล่าสุดที่ตรวจพบ:\n",
+        "en": "Sorry, the system could not connect to the Gemini API after trying all fallbacks.\n\nMost recent errors:\n",
+    },
+}
+
+
+def msg(key: str, lang: str) -> str:
+    return MESSAGES[key].get(lang, MESSAGES[key]["th"])
+
+
 # ==============================================================================
 # AI FUNCTION 2: CASE CONSULTATION
 # ==============================================================================
-def build_general_verification_context(incident_description: str) -> str:
-    """
-    สร้างบริบทตรวจสอบข้อมูลเบื้องต้นสำหรับอุบัติการณ์ทุกประเภท
-    เพื่อช่วยให้ AI แยกข้อเท็จจริง กระบวนการที่ตรวจแล้ว ประเภทเหตุการณ์ และข้อมูลที่ยังขาด
-    ก่อนตีความหรือให้รหัส NRLS/HRMS
-    """
-    text = incident_description.lower()
 
-    domains = {
-        "Medication / Drug-related": [
-            "ยา", "drug", "medication", "แพ้ยา", "adr", "ade", "dose", "โดส",
-            "ฉีด", "ให้ยา", "dispense", "prescribe", "hyoscine", "antibiotic"
-        ],
-        "Patient Identification": [
-            "ผิดคน", "ระบุตัวตน", "hn", "ชื่อสกุล", "patient identification",
-            "wrong patient", "สลับคน"
-        ],
-        "Diagnosis / Assessment / Treatment delay": [
-            "วินิจฉัย", "diagnosis", "missed", "delay", "ล่าช้า", "ประเมิน",
-            "assessment", "fast track", "triage", "under triage", "over triage"
-        ],
-        "Procedure / Surgery / Anesthesia": [
-            "ผ่าตัด", "หัตถการ", "procedure", "surgery", "anesthesia", "ระงับความรู้สึก",
-            "bleeding", "pneumothorax", "complication"
-        ],
-        "Laboratory / Radiology / Diagnostic test": [
-            "lab", "ห้องปฏิบัติการ", "ผลตรวจ", "critical", "xray", "ct", "mri",
-            "รังสี", "สิ่งส่งตรวจ", "specimen"
-        ],
-        "Infection Prevention and Control": [
-            "ติดเชื้อ", "infection", "cauti", "vap", "clabsi", "ssi", "ล้างมือ",
-            "isolation", "แพร่กระจายเชื้อ"
-        ],
-        "Communication / Handoff / Documentation": [
-            "สื่อสาร", "ส่งต่อข้อมูล", "handoff", "เวชระเบียน", "บันทึก",
-            "documentation", "ไม่รายงาน", "รายงานล่าช้า"
-        ],
-        "Equipment / Device / IT system": [
-            "เครื่องมือ", "อุปกรณ์", "device", "infusion pump", "ระบบล่ม",
-            "his", "lis", "software", "network", "คอมพิวเตอร์"
-        ],
-        "Environment / Facility / Security": [
-            "สิ่งแวดล้อม", "อาคาร", "น้ำ", "ไฟฟ้า", "ลิฟต์", "ห้องน้ำ",
-            "ความปลอดภัย", "ทรัพย์สิน", "ขโมย", "ทำร้าย", "อาละวาด"
-        ],
-        "Referral / Transfer / Continuity of Care": [
-            "ส่งต่อ", "refer", "transfer", "รถพยาบาล", "ambulance",
-            "continuity", "จำหน่าย", "กลับมา er", "readmission"
-        ],
-        "Complaint / Legal / Reputation": [
-            "ร้องเรียน", "ฟ้อง", "คดี", "สื่อ", "social", "ดราม่า", "เสียชื่อเสียง"
-        ],
-        "Privacy / Cybersecurity / Data": [
-            "ข้อมูลส่วนบุคคล", "privacy", "pdpa", "ข้อมูลรั่ว", "cyber",
-            "confidentiality", "integrity", "availability"
-        ],
-        "Blood Transfusion": [
-            "เลือด", "transfusion", "blood", "ส่วนประกอบของเลือด", "ให้เลือด"
-        ],
-        "Fall / Pressure injury / Patient harm": [
-            "ตกเตียง", "fall", "แผลกดทับ", "pressure injury", "บาดเจ็บ"
-        ]
-    }
+# Domain keywords: Thai + English. Labels are English (category names).
+DOMAINS = {
+    "Medication / Drug-related": [
+        "ยา", "drug", "medication", "แพ้ยา", "adr", "ade", "dose", "โดส",
+        "ฉีด", "ให้ยา", "dispense", "prescribe", "hyoscine", "antibiotic",
+        "allergy", "injection", "infusion",
+    ],
+    "Patient Identification": [
+        "ผิดคน", "ระบุตัวตน", "hn", "ชื่อสกุล", "patient identification",
+        "wrong patient", "สลับคน", "misidentification",
+    ],
+    "Diagnosis / Assessment / Treatment delay": [
+        "วินิจฉัย", "diagnosis", "missed", "delay", "delayed", "ล่าช้า", "ประเมิน",
+        "assessment", "fast track", "triage", "under triage", "over triage",
+    ],
+    "Procedure / Surgery / Anesthesia": [
+        "ผ่าตัด", "หัตถการ", "procedure", "surgery", "operation", "anesthesia",
+        "anaesthesia", "ระงับความรู้สึก", "bleeding", "pneumothorax", "complication",
+    ],
+    "Laboratory / Radiology / Diagnostic test": [
+        "lab", "laboratory", "ห้องปฏิบัติการ", "ผลตรวจ", "critical", "xray", "x-ray",
+        "ct", "mri", "รังสี", "radiology", "สิ่งส่งตรวจ", "specimen",
+    ],
+    "Infection Prevention and Control": [
+        "ติดเชื้อ", "infection", "cauti", "vap", "clabsi", "ssi", "ล้างมือ",
+        "hand hygiene", "isolation", "แพร่กระจายเชื้อ", "outbreak",
+    ],
+    "Communication / Handoff / Documentation": [
+        "สื่อสาร", "ส่งต่อข้อมูล", "handoff", "handover", "เวชระเบียน", "บันทึก",
+        "documentation", "medical record", "ไม่รายงาน", "รายงานล่าช้า", "miscommunication",
+    ],
+    "Equipment / Device / IT system": [
+        "เครื่องมือ", "อุปกรณ์", "device", "equipment", "infusion pump", "ระบบล่ม",
+        "his", "lis", "software", "network", "คอมพิวเตอร์", "computer", "system down",
+    ],
+    "Environment / Facility / Security": [
+        "สิ่งแวดล้อม", "อาคาร", "น้ำ", "ไฟฟ้า", "ลิฟต์", "ห้องน้ำ",
+        "ความปลอดภัย", "ทรัพย์สิน", "ขโมย", "ทำร้าย", "อาละวาด",
+        "building", "power outage", "elevator", "toilet", "theft", "stolen",
+        "assault", "violence", "aggressive",
+    ],
+    "Referral / Transfer / Continuity of Care": [
+        "ส่งต่อ", "refer", "referral", "transfer", "รถพยาบาล", "ambulance",
+        "continuity", "จำหน่าย", "discharge", "กลับมา er", "readmission", "revisit",
+    ],
+    "Complaint / Legal / Reputation": [
+        "ร้องเรียน", "ฟ้อง", "คดี", "สื่อ", "social", "ดราม่า", "เสียชื่อเสียง",
+        "complaint", "lawsuit", "litigation", "social media",
+    ],
+    "Privacy / Cybersecurity / Data": [
+        "ข้อมูลส่วนบุคคล", "privacy", "pdpa", "ข้อมูลรั่ว", "cyber",
+        "confidentiality", "integrity", "availability", "data breach", "data leak",
+    ],
+    "Blood Transfusion": [
+        "เลือด", "transfusion", "blood", "ส่วนประกอบของเลือด", "ให้เลือด",
+    ],
+    "Fall / Pressure injury / Patient harm": [
+        "ตกเตียง", "fall", "fell", "แผลกดทับ", "pressure injury", "pressure ulcer",
+        "bedsore", "บาดเจ็บ", "injury",
+    ],
+}
 
-    process_checks = {
-        "มีการระบุว่าตรวจสอบแล้ว": [
-            "ตรวจสอบแล้ว", "reviewed", "confirmed", "verified"
-        ],
-        "ไม่มีประวัติเสี่ยงเดิม": [
-            "ไม่มีประวัติ", "ไม่พบประวัติ", "no history", "nka"
-        ],
-        "ทำถูกคน": [
-            "ถูกคน", "right patient", "ยืนยันตัวตน", "identify"
-        ],
-        "ทำถูกชนิด/ถูกคำสั่ง": [
-            "ถูกยา", "ถูกชนิด", "ถูกคำสั่ง", "right drug", "right procedure", "right test"
-        ],
-        "ทำถูกขนาด/ถูกวิธี/ถูกเวลา": [
-            "ถูกโดส", "ถูกขนาด", "ถูกวิธี", "ถูกเวลา", "right dose", "right route", "right time"
-        ],
-        "มีการเฝ้าระวังหรือติดตามหลังทำ": [
-            "observe", "เฝ้าระวัง", "ติดตามอาการ", "monitor", "follow up"
-        ],
-        "มีอาการหรือผลลัพธ์ไม่พึงประสงค์หลังเหตุการณ์": [
-            "หลัง", "กลับมา", "อาการ", "ผื่น", "คัน", "ปวด", "เสียชีวิต", "บาดเจ็บ",
-            "ทรุด", "complication", "adverse", "harm"
-        ],
-        "มีความล่าช้า": [
-            "delay", "ล่าช้า", "รอนาน", "ไม่ทัน", "เกินเวลา"
-        ],
-        "มีข้อมูลการสื่อสารหรือส่งต่อ": [
-            "แจ้ง", "รายงาน", "สื่อสาร", "ส่งต่อ", "handoff", "refer"
-        ]
-    }
+# Process checks: key is a stable ID, labels are bilingual.
+PROCESS_CHECKS = {
+    "verified": {
+        "label": {"th": "มีการระบุว่าตรวจสอบแล้ว", "en": "Process stated as verified/checked"},
+        "keywords": ["ตรวจสอบแล้ว", "reviewed", "confirmed", "verified", "checked", "double-checked"],
+    },
+    "no_prior_risk": {
+        "label": {"th": "ไม่มีประวัติเสี่ยงเดิม", "en": "No prior risk history"},
+        "keywords": ["ไม่มีประวัติ", "ไม่พบประวัติ", "no history", "nka", "nkda",
+                     "no known allergy", "no known drug allergy"],
+    },
+    "right_patient": {
+        "label": {"th": "ทำถูกคน", "en": "Right patient"},
+        "keywords": ["ถูกคน", "right patient", "ยืนยันตัวตน", "identify", "identified",
+                     "identity confirmed"],
+    },
+    "right_item": {
+        "label": {"th": "ทำถูกชนิด/ถูกคำสั่ง", "en": "Right drug/procedure/order"},
+        "keywords": ["ถูกยา", "ถูกชนิด", "ถูกคำสั่ง", "right drug", "right procedure",
+                     "right test", "as ordered"],
+    },
+    "right_dose_route_time": {
+        "label": {"th": "ทำถูกขนาด/ถูกวิธี/ถูกเวลา", "en": "Right dose/route/time"},
+        "keywords": ["ถูกโดส", "ถูกขนาด", "ถูกวิธี", "ถูกเวลา", "right dose",
+                     "right route", "right time"],
+    },
+    "monitoring": {
+        "label": {"th": "มีการเฝ้าระวังหรือติดตามหลังทำ", "en": "Post-event monitoring/follow-up"},
+        "keywords": ["observe", "observed", "เฝ้าระวัง", "ติดตามอาการ", "monitor",
+                     "monitored", "follow up", "follow-up"],
+    },
+    "adverse_outcome": {
+        "label": {"th": "มีอาการหรือผลลัพธ์ไม่พึงประสงค์หลังเหตุการณ์",
+                  "en": "Adverse symptom/outcome after the event"},
+        "keywords": ["หลัง", "กลับมา", "อาการ", "ผื่น", "คัน", "ปวด", "เสียชีวิต", "บาดเจ็บ",
+                     "ทรุด", "complication", "adverse", "harm", "rash", "itch", "pain",
+                     "death", "died", "deteriorat", "injury"],
+    },
+    "delay": {
+        "label": {"th": "มีความล่าช้า", "en": "Delay present"},
+        "keywords": ["delay", "delayed", "ล่าช้า", "รอนาน", "ไม่ทัน", "เกินเวลา",
+                     "late", "prolonged wait"],
+    },
+    "communication": {
+        "label": {"th": "มีข้อมูลการสื่อสารหรือส่งต่อ", "en": "Communication/handoff information present"},
+        "keywords": ["แจ้ง", "รายงาน", "สื่อสาร", "ส่งต่อ", "handoff", "handover", "refer",
+                     "reported", "informed", "notified"],
+    },
+}
+
+
+def _keyword_in_text(keyword: str, text: str) -> bool:
+    """
+    Thai keywords: substring match (Thai has no spaces between words).
+    English keywords: word-boundary match, so short terms such as
+    "his", "ct", "hn", "ade" do not match inside "this", "action", "john", "made".
+    Keywords ending with a stem (e.g. "deteriorat") match as a prefix.
+    """
+    keyword = keyword.lower()
+    if THAI_CHAR_PATTERN.search(keyword):
+        return keyword in text
+    if keyword == "deteriorat":
+        return re.search(r"\bdeteriorat", text) is not None
+    return re.search(rf"(?<![a-z0-9]){re.escape(keyword)}(?![a-z0-9])", text) is not None
+
+
+def build_general_verification_context(incident_description: str, lang: str = "th") -> str:
+    """
+    Build a preliminary verification context for any incident type, so the AI can
+    separate facts, verified processes, event type, and missing information
+    before interpreting the event or assigning NRLS/HRMS codes.
+    """
+    text = (incident_description or "").lower()
 
     detected_domains = [
-        domain for domain, keywords in domains.items()
-        if any(keyword in text for keyword in keywords)
+        domain for domain, keywords in DOMAINS.items()
+        if any(_keyword_in_text(k, text) for k in keywords)
     ]
 
     detected_checks = [
-        check for check, keywords in process_checks.items()
-        if any(keyword in text for keyword in keywords)
+        check["label"][lang] for check in PROCESS_CHECKS.values()
+        if any(_keyword_in_text(k, text) for k in check["keywords"])
     ]
 
     if not detected_domains:
-        detected_domains = ["ยังไม่สามารถระบุ domain ได้ชัดเจนจาก keyword ควรให้ AI พิจารณาจากบริบท"]
+        detected_domains = [
+            "No clear domain identified from keywords; the AI should judge from context"
+            if lang == "en" else
+            "ยังไม่สามารถระบุ domain ได้ชัดเจนจาก keyword ควรให้ AI พิจารณาจากบริบท"
+        ]
 
     if not detected_checks:
-        detected_checks = ["ยังไม่พบข้อความที่บ่งชี้ว่ามีการตรวจสอบกระบวนการใดชัดเจน"]
+        detected_checks = [
+            "No text clearly indicating that any process was verified"
+            if lang == "en" else
+            "ยังไม่พบข้อความที่บ่งชี้ว่ามีการตรวจสอบกระบวนการใดชัดเจน"
+        ]
+
+    domain_lines = chr(10).join(f"- {item}" for item in detected_domains)
+    check_lines = chr(10).join(f"- {item}" for item in detected_checks)
 
     return f"""
-    [บริบทตรวจสอบข้อมูลเบื้องต้นจากระบบ]
+    [Preliminary System Verification Context]
 
-    กลุ่มเหตุการณ์ที่ตรวจพบจาก keyword:
-    {chr(10).join(f"- {item}" for item in detected_domains)}
+    Event domains detected from keywords:
+    {domain_lines}
 
-    ข้อมูลหรือกระบวนการที่พบว่ามีการกล่าวถึง:
-    {chr(10).join(f"- {item}" for item in detected_checks)}
+    Information or processes mentioned in the report:
+    {check_lines}
 
-    คำเตือนสำหรับ AI:
-    - อย่าสรุปว่าเป็นความผิดพลาดของบุคคลหรือกระบวนการทันที
-    - ให้แยก "process error" ออกจาก "adverse outcome / complication / disease progression / patient factor"
-    - หากข้อมูลยังไม่ครบ ให้ระบุว่าเป็นข้อมูลที่ควรสอบทานเพิ่ม
-    - ให้ใช้ภาษาว่า "อาจพิจารณา", "ข้อมูลเบื้องต้นสนับสนุน", "ยังไม่พบหลักฐานเพียงพอ" แทนการฟันธง
+    Cautions for the AI:
+    - Do not immediately conclude that an individual or a process was at fault.
+    - Separate "process error" from "adverse outcome / complication / disease progression / patient factor".
+    - If information is incomplete, state that it requires further verification.
+    - Use hedged language such as "may be considered", "preliminary data suggest",
+      "insufficient evidence so far" instead of definitive statements.
     """
+
+
 # ==============================================================================
 # HELPER FUNCTION: GEMINI FALLBACK RESPONSE
 # ==============================================================================
-def get_gemini_fallback_response(prompt: str) -> str:
+def get_gemini_fallback_response(prompt: str, lang: str = "th") -> str:
     """
-    เรียก Gemini API แบบ fallback
-    - รองรับหลาย API keys จาก Render Environment
-    - รองรับหลาย Gemini models ตามลำดับที่กำหนด
-    - หาก key/model แรก error เช่น quota เต็ม, 429, 403, model unavailable
-      ระบบจะลองตัวถัดไปอัตโนมัติ
+    Call the Gemini API with fallback.
+    - Supports multiple API keys from the Render environment
+    - Supports multiple Gemini models in a defined order
+    - If a key/model fails (quota exceeded, 429, 403, model unavailable),
+      the next one is tried automatically
     """
 
     if not genai:
-        return "ขออภัยครับ ไลบรารี google.generativeai ไม่ได้ถูกติดตั้ง"
+        return msg("no_library", lang)
 
     # -----------------------------
     # 1) API key fallback list
@@ -168,14 +294,10 @@ def get_gemini_fallback_response(prompt: str) -> str:
         os.getenv("GEMINI_API_KEY_FALLBACK_2"),
         os.getenv("GEMINI_API_KEY_FALLBACK_3"),
     ]
-
     api_keys = [key for key in api_keys if key and key.strip()]
 
     if not api_keys:
-        return (
-            "ไม่พบ GEMINI_API_KEY ใน Environment Variables "
-            "กรุณาตั้งค่า GEMINI_API_KEY ใน Render ก่อนใช้งาน"
-        )
+        return msg("no_api_key", lang)
 
     # -----------------------------
     # 2) Model fallback list
@@ -187,14 +309,14 @@ def get_gemini_fallback_response(prompt: str) -> str:
         os.getenv("GEMINI_MODEL_FALLBACK_3", "gemini-2.5-flash"),
     ]
 
-    # ลบค่าว่าง + ลบ model ซ้ำ โดยยังรักษาลำดับเดิม
+    # Remove empty values and duplicates while keeping order
     cleaned_models = []
     for model_name in model_names:
-        if model_name and model_name.strip() and model_name not in cleaned_models:
+        if model_name and model_name.strip() and model_name.strip() not in cleaned_models:
             cleaned_models.append(model_name.strip())
 
     if not cleaned_models:
-        return "ไม่พบชื่อ Gemini model ที่สามารถใช้งานได้ กรุณาตั้งค่า GEMINI_MODEL_PRIMARY"
+        return msg("no_model", lang)
 
     # -----------------------------
     # 3) Try each API key + each model
@@ -214,7 +336,7 @@ def get_gemini_fallback_response(prompt: str) -> str:
                         return response.text
 
                     errors.append(
-                        f"API key #{key_index}, model {model_name}: ไม่มีข้อความตอบกลับ"
+                        f"API key #{key_index}, model {model_name}: {msg('empty_response', lang)}"
                     )
 
                 except Exception as model_error:
@@ -230,92 +352,16 @@ def get_gemini_fallback_response(prompt: str) -> str:
             continue
 
     # -----------------------------
-    # 4) If all fallback failed
+    # 4) If all fallbacks failed
     # -----------------------------
     recent_errors = "\n".join(f"- {e}" for e in errors[-10:])
+    return msg("all_failed", lang) + recent_errors
 
-    return (
-        "ขออภัยค่ะ ระบบไม่สามารถเชื่อมต่อ Gemini API ได้หลังจากลอง fallback ทั้งหมดแล้ว\n\n"
-        "รายการ error ล่าสุดที่ตรวจพบ:\n"
-        f"{recent_errors}"
-    )
-def get_consultation_response(incident_description: str) -> str:
-    """
-    สร้าง Prompt ที่มี Knowledge Base ในตัว และเรียก Gemini API
-    เพื่อทำหน้าที่เป็นที่ปรึกษาด้านการบริหารความเสี่ยงสำหรับอุบัติการณ์ที่เกิดขึ้น
-    """
-    if not genai:
-        return "ขออภัยครับ ไลบรารี google.generativeai ไม่ได้ถูกติดตั้ง"
-    verification_context = build_general_verification_context(incident_description)
 
-    # --- Master Prompt พร้อมฐานข้อมูลความรู้ในตัว (เวอร์ชันอัปเดต) ---
-    master_prompt = f"""
-    **บทบาท:**
-    คุณคือ "ผู้ช่วย AI ด้านการจัดการความเสี่ยง" (AI Risk Management Assistant) มีหน้าที่ช่วยสรุปข้อมูลและให้ข้อเสนอแนะเบื้องต้น สำหรับการรายงานอุบัติการณ์ไปยังระบบ NRLS & HRMS
-    
-    **แนวทางการตอบ:**
-    1.  **เสนอเป็นทางเลือก:** ให้คำตอบของคุณอยู่ในรูปแบบของ "ข้อเสนอแนะ", "แนวทางที่เป็นไปได้" หรือ "ข้อมูลเพื่อประกอบการพิจารณา" เสมอ ไม่ใช่คำสั่งหรือคำตอบที่สิ้นสุด
-    2.  **ย้ำเตือนบทบาทของผู้ใช้:** ในตอนท้ายของคำแนะนำ ให้มีประโยคที่ส่งเสริมให้ผู้ใช้เป็นผู้ตัดสินใจเสมอ เช่น "ทั้งนี้ โปรดใช้ข้อมูลนี้ร่วมกับวิจารณญาณและประสบการณ์ของผู้เชี่ยวชาญในการตัดสินใจขั้นสุดท้าย"
-    
-    **ข้อห้าม:**
-    - ห้ามให้คำตอบที่เด็ดขาด ฟันธง หรือรับประกันความถูกต้อง 100%
-    - ห้ามใช้ตำแหน่งที่สูงกว่าผู้ใช้งาน เช่น "ผู้จัดการ" หรือ "ผู้เชี่ยวชาญ"
-    **บริบทตรวจสอบข้อมูลเบื้องต้นจากระบบ:**
-    {verification_context}
-    หากมีข้อมูลว่ากระบวนการบางส่วนได้รับการตรวจสอบแล้วว่าเป็นไปตามแนวทาง 
-    ให้ AI ต้องระบุส่วนที่ตรวจสอบแล้วอย่างชัดเจนก่อนตีความเหตุการณ์ 
-    และห้ามเหมารวมว่าเป็นความผิดพลาดของกระบวนการทั้งหมด
-    
-    หากยังเกิดผลลัพธ์ไม่พึงประสงค์แม้กระบวนการที่ตรวจสอบแล้วถูกต้อง 
-    ให้พิจารณาความเป็นไปได้ของ adverse event, complication, disease progression, patient-specific factor, environmental factor, communication gap หรือ system limitation ตามบริบท
-    
-    ให้สรุปด้วยภาษาที่สมดุล เช่น 
-    "ข้อมูลเบื้องต้นยังไม่สนับสนุนว่าเป็น process error ในขั้นตอนที่ตรวจสอบแล้ว 
-    แต่อุบัติการณ์นี้ยังควรถูกทบทวนในฐานะเหตุการณ์ไม่พึงประสงค์/ความเสี่ยงที่ต้องประเมินสาเหตุเพิ่มเติม"
-
-    **หลักการตรวจสอบข้อมูลก่อนตีความอุบัติการณ์:**
-    ก่อนให้รหัสอุบัติการณ์ ประเมินความรุนแรง วิเคราะห์ปัจจัยร่วม หรือเสนอแนวทางแก้ไข
-    ให้ตรวจสอบข้อมูลเบื้องต้นก่อนเสมอ โดยต้องแยกให้ชัดเจนระหว่าง
-    1. ข้อเท็จจริงที่ระบุไว้ในรายละเอียดอุบัติการณ์
-    2. กระบวนการที่ได้รับการตรวจสอบแล้วว่าทำถูกต้องหรือครบถ้วน
-    3. ผลลัพธ์หรืออันตรายที่เกิดขึ้นจริง
-    4. การตีความเบื้องต้นของ AI
-    5. ข้อมูลที่ยังไม่ครบถ้วนและต้องให้ทีมมนุษย์ตรวจสอบเพิ่มเติม
-
-    ห้ามสรุปว่าเป็นความผิดพลาดของบุคคลหรือกระบวนการทันที
-    หากข้อมูลยังไม่เพียงพอ ให้ใช้คำว่า "ยังไม่พบข้อมูลสนับสนุนเพียงพอ", "ควรสอบทานเพิ่มเติม", 
-    "อาจพิจารณาเป็น", หรือ "เป็นไปได้ว่า" แทนการฟันธง
-
-    ให้ AI ตรวจสอบว่าเหตุการณ์อาจอยู่ในกลุ่มใดต่อไปนี้:
-    - Medication process issue เช่น prescribing, transcribing, dispensing, administration
-    - Adverse drug reaction หรือ adverse event ที่ไม่ได้เกิดจาก medication error
-    - Patient identification issue
-    - Clinical assessment / diagnosis / treatment delay
-    - Procedure or surgery-related complication
-    - Laboratory / radiology / diagnostic process issue
-    - Infection prevention and control issue
-    - Communication / handoff / documentation issue
-    - Equipment / device / technology issue
-    - Environment / facility / security issue
-    - Referral / transfer / continuity of care issue
-    - Patient behavior / clinical condition / disease progression
-    - Complaint / legal / reputational issue
-    - IT / privacy / data security issue
-    - Blood transfusion process or transfusion reaction
-
-    หากพบว่ากระบวนการหลักถูกต้องแล้ว แต่ยังเกิดผลลัพธ์ไม่พึงประสงค์
-    ให้ระบุอย่างระมัดระวังว่า "ข้อมูลเบื้องต้นยังไม่สนับสนุนว่าเป็น process error ในขั้นตอนที่ตรวจสอบแล้ว
-    แต่อาจเป็น adverse event, complication, disease progression, patient factor หรือบริบทอื่นที่ควรทบทวนต่อ"
-
-    ทุกครั้งต้องแสดงหัวข้อ:
-    "0. การตรวจสอบข้อมูลและแยกประเภทเหตุการณ์เบื้องต้น"
-    
-    **ภารกิจ:**
-    จาก "รายละเอียดอุบัติการณ์" ที่ผู้ใช้ป้อนเข้ามา จงวิเคราะห์และให้คำปรึกษาที่ครบถ้วนตามรูปแบบที่กำหนด โดยอ้างอิงจาก "ฐานข้อมูลความรู้" ที่ให้มาเท่านั้น
-    คุณจะต้องให้คำปรึกษาใน 5 หัวข้อหลัก ได้แก่ 1. สรุปเหตุการณ์, 2. การให้รหัสอุบัติการณ์, 3. การประเมินระดับความรุนแรง, 4. การวิเคราะห์ปัจจัยร่วม, และ 5. ข้อเสนอแนะเบื้องต้น
-
-    **ฐานข้อมูลความรู้:**
-    ---
+# ==============================================================================
+# KNOWLEDGE BASE (official Thai NRLS & HRMS / 3P Safety source - kept verbatim)
+# ==============================================================================
+KNOWLEDGE_BASE = """
     [รหัส NRLS & HRMS]
    CSD101 เกิดปัญหาใน Dental Tx ผู้ป่วยโรค DM เช่น Hypo-Hyperglycemia/แผลหายช้า/Advance Periodontitis
     CSD102 เกิดปัญหาใน Dental Tx in Hemorrhagic disorders เช่น Spontaneous or prolong bleeding/Delayed healing
@@ -698,7 +744,7 @@ def get_consultation_response(incident_description: str) -> str:
     F0035 Environment: Culture of safety, Management, Poor engineer control
     F0036 Environment: Physical surroundings (e.g., lighting, noise)    
 
-    NOWLEDGE BASE (ฐานข้อมูลความรู้ 3P Safety):
+    KNOWLEDGE BASE (ฐานข้อมูลความรู้ 3P Safety):
 
     หมวดหมู่: Clinical Processes & Outcomes (กระบวนการทางคลินิกและผลลัพธ์)    
     กลุ่ม: ทันตกรรม (CSD)    
@@ -1085,110 +1131,110 @@ def get_consultation_response(incident_description: str) -> str:
     * **รหัส GPP201:** องค์กรเกิดภาวะที่คุกคามบุคลากรด้านกายภาพ ได้แก่ เสียงดัง (noise) แสงสว่าง (light) ความร้อน (heat)
     * **รหัส GPP202:** บุคลากรไม่ได้รับ/ ไม่ได้ใช้อุปกรณ์ หรือใช้ไม่ถูกต้องในการป้องกันและคุ้มครองความปลอดภัยทางกายภาพ
     * **รหัส GPP203:** บุคลากรเกิดโรคจากการทำงาน ซึ่งมีสาเหตุจาก Physical Hazard
-        * [cite_start]**[Personnel Safety]** P 2.1 Physical Hazard (สิ่งคุกคามทางกายภาพ) [cite: 2073]
-        * [cite_start]**เหตุผล:** อุบัติการณ์เหล่านี้เกี่ยวข้องโดยตรงกับสิ่งคุกคามทางกายภาพในที่ทำงาน ซึ่งส่งผลกระทบต่อสุขภาพของบุคลากรทั้งแบบเฉียบพลันและเรื้อรัง [cite: 2079]
+        * **[Personnel Safety]** P 2.1 Physical Hazard (สิ่งคุกคามทางกายภาพ)
+        * **เหตุผล:** อุบัติการณ์เหล่านี้เกี่ยวข้องโดยตรงกับสิ่งคุกคามทางกายภาพในที่ทำงาน ซึ่งส่งผลกระทบต่อสุขภาพของบุคลากรทั้งแบบเฉียบพลันและเรื้อรัง
         * **กระบวนการที่ควรทบทวน:**
-            * [cite_start]ประเมินความเสี่ยงต่อความร้อน แสงสว่าง และเสียง ตามมาตรฐานหรือกฎกระทรวงที่เกี่ยวข้อง [cite: 2084]
-            * [cite_start]ดำเนินการปรับปรุงแก้ไขในจุดที่มีค่าเกินขีดจำกัดความปลอดภัย [cite: 2086]
-            * [cite_start]จัดหาและติดตามการสวมใส่อุปกรณ์คุ้มครองความปลอดภัยส่วนบุคคล (PPE) ที่ได้มาตรฐานและเหมาะสม [cite: 2088]
-            * [cite_start]จัดทำมาตรการอนุรักษ์การได้ยิน สำหรับบุคลากรที่ต้องทำงานสัมผัสเสียงดัง [cite: 2090]
-        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 5 ข้อ 5.1 ค. [cite_start]สุขภาพและความปลอดภัยของกำลังคน (1), (2), (3) และ (4), ตอนที่ II หมวดที่ 3 ข้อ 3.1 สิ่งแวดล้อมทางกายภาพและความปลอดภัย (ENV.1) [cite: 2110, 2111]
+            * ประเมินความเสี่ยงต่อความร้อน แสงสว่าง และเสียง ตามมาตรฐานหรือกฎกระทรวงที่เกี่ยวข้อง
+            * ดำเนินการปรับปรุงแก้ไขในจุดที่มีค่าเกินขีดจำกัดความปลอดภัย
+            * จัดหาและติดตามการสวมใส่อุปกรณ์คุ้มครองความปลอดภัยส่วนบุคคล (PPE) ที่ได้มาตรฐานและเหมาะสม
+            * จัดทำมาตรการอนุรักษ์การได้ยิน สำหรับบุคลากรที่ต้องทำงานสัมผัสเสียงดัง
+        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 5 ข้อ 5.1 ค. สุขภาพและความปลอดภัยของกำลังคน (1), (2), (3) และ (4), ตอนที่ II หมวดที่ 3 ข้อ 3.1 สิ่งแวดล้อมทางกายภาพและความปลอดภัย (ENV.1)
 
     * **รหัส GPE201-GPE203:** บุคลากรได้รับผลกระทบทางจิตสังคม, ไม่มี work-life balance, บรรยากาศในการทำงานไม่เหมาะสม
     * **รหัส GPM101-GPM104:** เจ้าหน้าที่ทะเลาะกัน, ถูกคุกคามทางจิตใจ, มีภาวะ second victim, มีภาวะเครียดจากการทำงาน
-        * [cite_start]**[Personnel Safety]** M 1.1 (Mindfulness at Work), M 1.2 (Second Victim), M 1.3 (Burnout and Mental Health Disorder) [cite: 1853, 1882, 1919]
+        * **[Personnel Safety]** M 1.1 (Mindfulness at Work), M 1.2 (Second Victim), M 1.3 (Burnout and Mental Health Disorder)
         * **เหตุผล:** ปัญหาเหล่านี้สะท้อนถึงสภาวะทางจิตใจและสังคมของบุคลากร ซึ่งเกิดจากความเครียด ภาระงาน และผลกระทบจากเหตุการณ์ไม่พึงประสงค์
         * **กระบวนการที่ควรทบทวน:**
-            * [cite_start]**Mindfulness:** จัดให้มีการทำสมาธิ, มีสัญญาณเตือนให้กลับมามีสติในงาน, และใช้หลักสติสนทนาในการสื่อสารและประชุม [cite: 1861, 1862, 1863]
-            * [cite_start]**Second Victim:** จัดให้มีทีมดูแลบุคลากรที่เกี่ยวข้องกับเหตุการณ์ไม่พึงประสงค์ (emotional "first aid"), ผู้บังคับบัญชาและเพื่อนร่วมงานให้กำลังใจ, และมีกระบวนการ RCA ที่สร้างสรรค์และไม่กล่าวโทษ [cite: 1899, 1903, 1904]
-            * [cite_start]**Burnout:** จัดสิ่งแวดล้อมให้ผ่อนคลาย, ลดภาระงานที่ไม่จำเป็น, มีระบบดูแลช่วยเหลือ (Employer Assistance Program: EAP) ที่เข้าถึงง่ายและเป็นความลับ [cite: 1931, 1932, 1934]
-        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 1 ข้อ 1.1 ค. (1), ตอนที่ I หมวดที่ 5 ข้อ 5.1 ข. (1), (2), และข้อ 5.2 ก. (1)[cite_start], (2), (3) [cite: 1878, 1916, 1953]
+            * **Mindfulness:** จัดให้มีการทำสมาธิ, มีสัญญาณเตือนให้กลับมามีสติในงาน, และใช้หลักสติสนทนาในการสื่อสารและประชุม
+            * **Second Victim:** จัดให้มีทีมดูแลบุคลากรที่เกี่ยวข้องกับเหตุการณ์ไม่พึงประสงค์ (emotional "first aid"), ผู้บังคับบัญชาและเพื่อนร่วมงานให้กำลังใจ, และมีกระบวนการ RCA ที่สร้างสรรค์และไม่กล่าวโทษ
+            * **Burnout:** จัดสิ่งแวดล้อมให้ผ่อนคลาย, ลดภาระงานที่ไม่จำเป็น, มีระบบดูแลช่วยเหลือ (Employer Assistance Program: EAP) ที่เข้าถึงง่ายและเป็นความลับ
+        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 1 ข้อ 1.1 ค. (1), ตอนที่ I หมวดที่ 5 ข้อ 5.1 ข. (1), (2), และข้อ 5.2 ก. (1), (2), (3)
 
     * **รหัส GPE204:** บุคลากรได้ทำงานในตำแหน่งที่ไม่มีความชำนาญ และไม่มีการเตรียมความพร้อม
-        * [cite_start]**[Personnel Safety]** P 1 Fundamental Guideline for Prevention of Work-Related Disorder [cite: 2003]
+        * **[Personnel Safety]** P 1 Fundamental Guideline for Prevention of Work-Related Disorder
         * **เหตุผล:** การมอบหมายงานที่ไม่เหมาะสมกับทักษะและความสามารถเป็นความเสี่ยงต่อทั้งบุคลากรและองค์กร ซึ่งระบบบริหารจัดการด้านอาชีวอนามัยและความปลอดภัยที่ดีควรจะครอบคลุมถึงประเด็นนี้
-        * [cite_start]**กระบวนการที่ควรทบทวน:** ทบทวนแผนงานและแผนงบประมาณด้านอาชีวอนามัยและความปลอดภัย, โดยเฉพาะในส่วนที่เกี่ยวกับความปลอดภัยของบุคลากรและการจัดสรรงานให้เหมาะสมกับทักษะ [cite: 2020]
-        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 5 ข้อ 5.1 สภาพแวดล้อมของกำลังคน (WKF.1) ค. [cite_start]สุขภาพและความปลอดภัยของกำลังคน [cite: 2065, 2066]
+        * **กระบวนการที่ควรทบทวน:** ทบทวนแผนงานและแผนงบประมาณด้านอาชีวอนามัยและความปลอดภัย, โดยเฉพาะในส่วนที่เกี่ยวกับความปลอดภัยของบุคลากรและการจัดสรรงานให้เหมาะสมกับทักษะ
+        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 5 ข้อ 5.1 สภาพแวดล้อมของกำลังคน (WKF.1) ค. สุขภาพและความปลอดภัยของกำลังคน
 
     * **รหัส GPE205, GPE206:** เกิดปัญหาด้านการจัดการสภาพแวดล้อม (ไม่มีป้ายบอกทาง, ทางหนีไฟ, ลิฟต์ขัดข้อง, ระบบน้ำ/ไฟฟ้าไม่พร้อมใช้)
-        * [cite_start]**[Personnel Safety]** E 1 Safe Physical Environment [cite: 1581]
+        * **[Personnel Safety]** E 1 Safe Physical Environment
         * **เหตุผล:** ปัญหาเหล่านี้เป็นความบกพร่องของสิ่งแวดล้อมทางกายภาพที่อาจส่งผลกระทบต่อความปลอดภัยของบุคลากรและผู้ป่วยโดยตรง
-        * [cite_start]**กระบวนการที่ควรทบทวน:** ต้องมีการควบคุมคุณภาพของระบบสาธารณูปโภคและโครงสร้างอาคาร, มีแผนการบำรุงรักษาอย่างต่อเนื่อง, และมีระบบการควบคุมและตรวจสอบเพื่อให้มั่นใจว่าทุกระบบพร้อมใช้งาน [cite: 2535, 2536, 2537]
-        * [cite_start]**มาตรฐาน HA:** ตอนที่ I หมวดที่ 3 ข้อ 3.1 สิ่งแวดล้อมทางกายภาพและความปลอดภัย (ENV.1) [cite: 2553]
+        * **กระบวนการที่ควรทบทวน:** ต้องมีการควบคุมคุณภาพของระบบสาธารณูปโภคและโครงสร้างอาคาร, มีแผนการบำรุงรักษาอย่างต่อเนื่อง, และมีระบบการควบคุมและตรวจสอบเพื่อให้มั่นใจว่าทุกระบบพร้อมใช้งาน
+        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 3 ข้อ 3.1 สิ่งแวดล้อมทางกายภาพและความปลอดภัย (ENV.1)
 
     * **รหัส GPE301-GPE305:** บุคลากรถูกคุกคาม/ทำร้ายจากบุคคลภายใน/ภายนอก, เกิดเหตุการณ์ความไม่สงบ
-        * [cite_start]**[Personnel Safety]** E 3 Workplace Violence [cite: 2621]
+        * **[Personnel Safety]** E 3 Workplace Violence
         * **เหตุผล:** เป็นเหตุการณ์ความรุนแรงในที่ทำงานซึ่งเป็นภัยคุกคามโดยตรงต่อความปลอดภัยของบุคลากร
         * **กระบวนการที่ควรทบทวน:**
-            * [cite_start]**ระยะป้องกัน:** กำหนดนโยบายไม่ยอมรับความรุนแรง (zero tolerance policy), ควบคุมสิ่งแวดล้อม (ประตู access control, กล้องวงจรปิด), ประสานงานกับตำรวจ, และประเมินความเสี่ยงผู้ป่วย/ญาติที่อาจก่อความรุนแรง [cite: 2631, 2632, 2636]
-            * [cite_start]**ระยะเกิดเหตุ:** มีแนวทางปฏิบัติที่ชัดเจน เช่น ขอความช่วยเหลือ, หลีกหนี, ประสานงานเจ้าหน้าที่ และบันทึกเหตุการณ์ [cite: 2639, 2640, 2641]
-            * [cite_start]**ระยะหลังเกิดเหตุ:** มีการทบทวนหาสาเหตุ (RCA) และเยียวยาบุคลากรที่ได้รับผลกระทบ [cite: 2647, 2648]
-        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 5 ข้อ 5.1 ค. สุขภาพและความปลอดภัยของกำลังคน (1), ตอนที่ II หมวดที่ 3 ข้อ 3.1 ก. (1), (2), (4), และ (5) และ ค. (1)[cite_start], (2) และ (3) [cite: 2662, 2663]
+            * **ระยะป้องกัน:** กำหนดนโยบายไม่ยอมรับความรุนแรง (zero tolerance policy), ควบคุมสิ่งแวดล้อม (ประตู access control, กล้องวงจรปิด), ประสานงานกับตำรวจ, และประเมินความเสี่ยงผู้ป่วย/ญาติที่อาจก่อความรุนแรง
+            * **ระยะเกิดเหตุ:** มีแนวทางปฏิบัติที่ชัดเจน เช่น ขอความช่วยเหลือ, หลีกหนี, ประสานงานเจ้าหน้าที่ และบันทึกเหตุการณ์
+            * **ระยะหลังเกิดเหตุ:** มีการทบทวนหาสาเหตุ (RCA) และเยียวยาบุคลากรที่ได้รับผลกระทบ
+        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 5 ข้อ 5.1 ค. สุขภาพและความปลอดภัยของกำลังคน (1), ตอนที่ II หมวดที่ 3 ข้อ 3.1 ก. (1), (2), (4), และ (5) และ ค. (1), (2) และ (3)
 
     * **รหัส GPP101-GPP103:** บุคลากรมีภาระงานมากเกินไป, ไม่ได้รับการป้องกันการติดเชื้อ, ประสบอุบัติเหตุจากการทำงาน
-        * [cite_start]**[Personnel Safety]** P 1 Fundamental Guideline for Prevention of Work-Related Disorder [cite: 2003][cite_start], E 2 Working Conditions [cite: 2559]
+        * **[Personnel Safety]** P 1 Fundamental Guideline for Prevention of Work-Related Disorder, E 2 Working Conditions
         * **เหตุผล:** เป็นปัญหาพื้นฐานของอาชีวอนามัยและความปลอดภัยที่เกิดจากสภาพการทำงานที่ไม่เหมาะสม
-        * [cite_start]**กระบวนการที่ควรทบทวน:** ทบทวนการบริหารจัดการอัตรากำลังให้เพียงพอกับภาระงาน, จัดชั่วโมงการทำงานและการพักผ่อนให้เพียงพอ, จัดหาอุปกรณ์ป้องกันส่วนบุคคลที่ได้มาตรฐานให้เพียงพอ [cite: 2568, 2573, 2578]
-        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 5 ข้อ 5.1 ค. [cite_start]สุขภาพและความปลอดภัยของกำลังคน [cite: 2065, 2066]
+        * **กระบวนการที่ควรทบทวน:** ทบทวนการบริหารจัดการอัตรากำลังให้เพียงพอกับภาระงาน, จัดชั่วโมงการทำงานและการพักผ่อนให้เพียงพอ, จัดหาอุปกรณ์ป้องกันส่วนบุคคลที่ได้มาตรฐานให้เพียงพอ
+        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 5 ข้อ 5.1 ค. สุขภาพและความปลอดภัยของกำลังคน
 
     * **รหัส GPP204-GPP206:** ความไม่ปลอดภัยจากสารเคมี
-        * [cite_start]**[Personnel Safety]** P 2.2 Chemical Hazard (สิ่งคุกคามด้านสารเคมี) [cite: 2073]
+        * **[Personnel Safety]** P 2.2 Chemical Hazard (สิ่งคุกคามด้านสารเคมี)
         * **เหตุผล:** การสัมผัสสารเคมีอันตรายเป็นความเสี่ยงที่ต้องมีระบบการบริหารจัดการเฉพาะ
-        * [cite_start]**กระบวนการที่ควรทบทวน:** บริหารจัดการตามกฎกระทรวงเกี่ยวกับสารเคมีอันตราย, มีขั้นตอนการปฏิบัติงาน (Work Instruction) ที่ปลอดภัย, ประเมินการสัมผัสสารเคมี, และจัดหา PPE ที่เหมาะสม [cite: 2131, 2132, 2133]
-        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 5 ข้อ 5.1 ค. สุขภาพและความปลอดภัยของกำลังคน (1), (2), (3) และ (4), ตอนที่ II หมวดที่ 3 ข้อ 3.1 ข. [cite_start]วัสดุและของเสียอันตราย [cite: 2156, 2157, 2158]
+        * **กระบวนการที่ควรทบทวน:** บริหารจัดการตามกฎกระทรวงเกี่ยวกับสารเคมีอันตราย, มีขั้นตอนการปฏิบัติงาน (Work Instruction) ที่ปลอดภัย, ประเมินการสัมผัสสารเคมี, และจัดหา PPE ที่เหมาะสม
+        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 5 ข้อ 5.1 ค. สุขภาพและความปลอดภัยของกำลังคน (1), (2), (3) และ (4), ตอนที่ II หมวดที่ 3 ข้อ 3.1 ข. วัสดุและของเสียอันตราย
 
     * **รหัส GPP207-GPP209:** ความไม่ปลอดภัยจากรังสี
-        * [cite_start]**[Personnel Safety]** P 2.3 Radiation Hazard (สิ่งคุกคามรังสีชนิดก่อไอออน) [cite: 2073]
+        * **[Personnel Safety]** P 2.3 Radiation Hazard (สิ่งคุกคามรังสีชนิดก่อไอออน)
         * **เหตุผล:** การทำงานกับรังสีเป็นความเสี่ยงสูงและมีกฎหมายควบคุมเฉพาะ
-        * [cite_start]**กระบวนการที่ควรทบทวน:** ปฏิบัติตามกฎกระทรวงเกี่ยวกับรังสีก่อไอออน, ใช้หลักการ ALARA (As Low As Reasonably Achievable), จัดให้มีเจ้าหน้าที่ความปลอดภัยทางรังสี (RSO), ตรวจวัดรังสีในพื้นที่และที่ตัวบุคคล, และจัดหาอุปกรณ์ป้องกันรังสี [cite: 2182, 2183, 2184]
-        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 5 ข้อ 5.1 ค. สุขภาพและความปลอดภัยของกำลังคน, ตอนที่ II หมวดที่ 7 ข้อ 7.1 ก. (4) และ ค. (2)[cite_start], (3) [cite: 2206, 2207, 2208]
+        * **กระบวนการที่ควรทบทวน:** ปฏิบัติตามกฎกระทรวงเกี่ยวกับรังสีก่อไอออน, ใช้หลักการ ALARA (As Low As Reasonably Achievable), จัดให้มีเจ้าหน้าที่ความปลอดภัยทางรังสี (RSO), ตรวจวัดรังสีในพื้นที่และที่ตัวบุคคล, และจัดหาอุปกรณ์ป้องกันรังสี
+        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 5 ข้อ 5.1 ค. สุขภาพและความปลอดภัยของกำลังคน, ตอนที่ II หมวดที่ 7 ข้อ 7.1 ก. (4) และ ค. (2), (3)
 
     * **รหัส GPP210-GPP212:** ปัญหาด้านโครงร่างกระดูกและกล้ามเนื้อจากการทำงาน
-        * [cite_start]**[Personnel Safety]** P 2.4 Biomechanical Hazard (สิ่งคุกคามจากชีวกลศาสตร์) [cite: 2073]
+        * **[Personnel Safety]** P 2.4 Biomechanical Hazard (สิ่งคุกคามจากชีวกลศาสตร์)
         * **เหตุผล:** การบาดเจ็บของโครงร่างกระดูกและกล้ามเนื้อเป็นปัญหาที่พบบ่อยในบุคลากรทางการแพทย์
-        * [cite_start]**กระบวนการที่ควรทบทวน:** ประเมินการยศาสตร์ของท่าทางการทำงาน (Ergonomics), จัดกิจกรรมยืดเหยียด, จัดหาเครื่องทุ่นแรงในการยกหรือเคลื่อนย้ายผู้ป่วย, และอบรมทักษะการยกที่ถูกต้อง (manual handling) [cite: 2220, 2223, 2224]
-        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 5 ข้อ 5.1 ค. [cite_start]สุขภาพและความปลอดภัยของกำลังคน (1), (2), (3) และ (4) [cite: 2234, 2235]
+        * **กระบวนการที่ควรทบทวน:** ประเมินการยศาสตร์ของท่าทางการทำงาน (Ergonomics), จัดกิจกรรมยืดเหยียด, จัดหาเครื่องทุ่นแรงในการยกหรือเคลื่อนย้ายผู้ป่วย, และอบรมทักษะการยกที่ถูกต้อง (manual handling)
+        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 5 ข้อ 5.1 ค. สุขภาพและความปลอดภัยของกำลังคน (1), (2), (3) และ (4)
 
     * **รหัส GPP301-GPP303:** ปัญหาการตรวจสุขภาพบุคลากร
-        * [cite_start]**[Personnel Safety]** P 3.1 (Pre-placement and Return to Work Health Examination), P 3.2 (Medical Surveillance Program) [cite: 2240, 2275]
+        * **[Personnel Safety]** P 3.1 (Pre-placement and Return to Work Health Examination), P 3.2 (Medical Surveillance Program)
         * **เหตุผล:** การตรวจสุขภาพเป็นเครื่องมือสำคัญในการป้องกันโรคจากการทำงานและประเมินความพร้อมของบุคลากร
-        * [cite_start]**กระบวนการที่ควรทบทวน:** ต้องปฏิบัติตามกฎกระทรวงแรงงาน, บุคลากรที่ทำงานเสี่ยงต้องได้รับการตรวจสุขภาพก่อนเข้างานและตรวจตามความเสี่ยงเป็นประจำทุกปี, บุคลากรที่เจ็บป่วยต้องได้รับการประเมินความพร้อมก่อนกลับเข้าทำงาน [cite: 2249, 2285, 2257]
-        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 5 ข้อ 5.1 ค. [cite_start]สุขภาพและความปลอดภัยของกำลังคน (1), (2), (3) และ (4) [cite: 2271, 2272]
+        * **กระบวนการที่ควรทบทวน:** ต้องปฏิบัติตามกฎกระทรวงแรงงาน, บุคลากรที่ทำงานเสี่ยงต้องได้รับการตรวจสุขภาพก่อนเข้างานและตรวจตามความเสี่ยงเป็นประจำทุกปี, บุคลากรที่เจ็บป่วยต้องได้รับการประเมินความพร้อมก่อนกลับเข้าทำงาน
+        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 5 ข้อ 5.1 ค. สุขภาพและความปลอดภัยของกำลังคน (1), (2), (3) และ (4)
 
     ---
     #### **กลุ่ม: ความปลอดภัยในการส่งต่อและประเด็นทางกฎหมาย (GPL)**
 
     * **รหัส GPL101-GPL106:** อุบัติเหตุรถพยาบาล, อุปกรณ์ไม่พร้อมใช้, พนักงานขับรถไม่พร้อม
-        * [cite_start]**[Personnel Safety]** L 1.1 (In-Transit Ambulance Safety), L 1.2 (On-Site Safety), L 1.3 (Ambulance Driving Safety) [cite: 2311, 2340, 2392]
+        * **[Personnel Safety]** L 1.1 (In-Transit Ambulance Safety), L 1.2 (On-Site Safety), L 1.3 (Ambulance Driving Safety)
         * **เหตุผล:** ความปลอดภัยในการเดินทางและการปฏิบัติการ ณ จุดเกิดเหตุเป็นความเสี่ยงสำคัญของทีมฉุกเฉิน
         * **กระบวนการที่ควรทบทวน:**
-            * [cite_start]**In-Transit:** ติดตั้งอุปกรณ์ยึดตรึง (เตียง, เก้าอี้, เครื่องมือแพทย์) ให้ได้มาตรฐานทนแรง 10 G [cite: 2320]
-            * [cite_start]**On-Site:** ต้องมีกระบวนการจัดการที่เกิดเหตุให้ปลอดภัย เช่น การสร้างแนวกันชน, การวางกรวยจราจร, การประเมินความเสี่ยงจากสารเคมีหรือระเบิด [cite: 2350, 2371, 2375]
-            * [cite_start]**Driving Safety:** พนักงานขับรถต้องปฏิบัติตามแนวทาง เช่น ไม่ขับเร็วเกิน 80 กม./ชม., ไม่ฝ่าสัญญาณไฟแดง, และผ่านการอบรมหลักสูตรเฉพาะ [cite: 2409, 2410, 2411]
-        * [cite_start]**มาตรฐาน HA:** ตอนที่ III หมวดที่ 6 การดูแลต่อเนื่อง (COC) (3) [cite: 2337, 2389, 2437]
+            * **In-Transit:** ติดตั้งอุปกรณ์ยึดตรึง (เตียง, เก้าอี้, เครื่องมือแพทย์) ให้ได้มาตรฐานทนแรง 10 G
+            * **On-Site:** ต้องมีกระบวนการจัดการที่เกิดเหตุให้ปลอดภัย เช่น การสร้างแนวกันชน, การวางกรวยจราจร, การประเมินความเสี่ยงจากสารเคมีหรือระเบิด
+            * **Driving Safety:** พนักงานขับรถต้องปฏิบัติตามแนวทาง เช่น ไม่ขับเร็วเกิน 80 กม./ชม., ไม่ฝ่าสัญญาณไฟแดง, และผ่านการอบรมหลักสูตรเฉพาะ
+        * **มาตรฐาน HA:** ตอนที่ III หมวดที่ 6 การดูแลต่อเนื่อง (COC) (3)
 
     * **รหัส GPL201-GPL205:** ปัญหาการให้ข้อมูล, การบันทึกเวชระเบียน, การจัดการเวชระเบียน
-        * [cite_start]**[Personnel Safety]** L 2.1 (Informed Consent), L 2.2 (Medical Record and Documentation) [cite: 2442, 2488]
+        * **[Personnel Safety]** L 2.1 (Informed Consent), L 2.2 (Medical Record and Documentation)
         * **เหตุผล:** การให้ข้อมูลและการบันทึกเวชระเบียนเป็นหน้าที่ทางจริยธรรมและกฎหมายที่สำคัญ
         * **กระบวนการที่ควรทบทวน:**
-            * [cite_start]**Informed Consent:** ต้องให้ข้อมูลที่ครบถ้วน (การวินิจฉัย, แนวทางการรักษา, ความเสี่ยง, ทางเลือก) เพื่อให้ผู้ป่วยตัดสินใจ, และมีบันทึกความยินยอมเป็นหลักฐาน [cite: 2455, 2472]
-            * [cite_start]**Medical Record:** ต้องบันทึกให้ถูกต้อง ครบถ้วน อ่านเข้าใจง่าย, มีแนวทางการแก้ไขเวชระเบียนที่ชัดเจน, และมีระบบการคุ้มครองและเก็บรักษาข้อมูลที่เป็นความลับ [cite: 2500, 2503, 2504]
-        * **มาตรฐาน HA:** ตอนที่ III หมวดที่ 1 (Access & Entry) (6) และ (7), ตอนที่ II หมวดที่ 5 ข้อ 5.1 ก. (3) [cite_start]และ (5) และข้อ 5.2 (1) และ (2) [cite: 2485, 2518, 2519]
+            * **Informed Consent:** ต้องให้ข้อมูลที่ครบถ้วน (การวินิจฉัย, แนวทางการรักษา, ความเสี่ยง, ทางเลือก) เพื่อให้ผู้ป่วยตัดสินใจ, และมีบันทึกความยินยอมเป็นหลักฐาน
+            * **Medical Record:** ต้องบันทึกให้ถูกต้อง ครบถ้วน อ่านเข้าใจง่าย, มีแนวทางการแก้ไขเวชระเบียนที่ชัดเจน, และมีระบบการคุ้มครองและเก็บรักษาข้อมูลที่เป็นความลับ
+        * **มาตรฐาน HA:** ตอนที่ III หมวดที่ 1 (Access & Entry) (6) และ (7), ตอนที่ II หมวดที่ 5 ข้อ 5.1 ก. (3) และ (5) และข้อ 5.2 (1) และ (2)
 
     ---
     #### **กลุ่ม: ความปลอดภัยด้านข้อมูลและสื่อสังคมออนไลน์ (GPS)**
 
     * **รหัส GPS101-GPS106:** ปัญหาความมั่นคงปลอดภัยไซเบอร์, การละเมิดความเป็นส่วนตัวของข้อมูล
-        * [cite_start]**[Personnel Safety]** S 1 Security and Privacy of Information [cite: 1588]
+        * **[Personnel Safety]** S 1 Security and Privacy of Information
         * **เหตุผล:** การรั่วไหลหรือถูกแก้ไขข้อมูลโดยไม่ได้รับอนุญาตเป็นความเสี่ยงสำคัญในยุคดิจิทัล
-        * [cite_start]**กระบวนการที่ควรทบทวน:** ต้องมีนโยบายและมาตรการคุ้มครองข้อมูลทั้งทางกายภาพ, การบริหารจัดการ, ผู้ใช้งาน, ระบบเครือข่าย, และตัวข้อมูลเอง (เช่น การสำรองข้อมูล, การเข้ารหัส) รวมถึงมีกระบวนการขอความยินยอมในการใช้และเปิดเผยข้อมูล [cite: 1598, 1601, 1607]
-        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 4 ข้อ 4.2 ข. [cite_start]การจัดการระบบสารสนเทศ (1) และ (2) [cite: 1627]
+        * **กระบวนการที่ควรทบทวน:** ต้องมีนโยบายและมาตรการคุ้มครองข้อมูลทั้งทางกายภาพ, การบริหารจัดการ, ผู้ใช้งาน, ระบบเครือข่าย, และตัวข้อมูลเอง (เช่น การสำรองข้อมูล, การเข้ารหัส) รวมถึงมีกระบวนการขอความยินยอมในการใช้และเปิดเผยข้อมูล
+        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 4 ข้อ 4.2 ข. การจัดการระบบสารสนเทศ (1) และ (2)
 
     * **รหัส GPS201-GPS204:** ปัญหาจากการใช้สื่อสังคมออนไลน์, เกิดผลกระทบทางลบต่อองค์กร
-        * [cite_start]**[Personnel Safety]** S 2 Social Media and Communication Professionalism [cite: 1631]
+        * **[Personnel Safety]** S 2 Social Media and Communication Professionalism
         * **เหตุผล:** การใช้งานสื่อสังคมออนไลน์อย่างไม่เหมาะสมอาจสร้างความเสียหายต่อบุคลากรและองค์กรได้
-        * [cite_start]**กระบวนการที่ควรทบทวน:** ต้องมีแนวทางปฏิบัติในการใช้ Social Media ของบุคลากรที่ชัดเจน, สื่อสารให้เข้าใจทั่วทั้งองค์กร, และมีกระบวนการสื่อสารในภาวะวิกฤต (Crisis Communication) [cite: 1639, 1640, 1650]
-        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 4 ข้อ 4.2 ข. [cite_start]การจัดการระบบสารสนเทศ (3) [cite: 1664]
+        * **กระบวนการที่ควรทบทวน:** ต้องมีแนวทางปฏิบัติในการใช้ Social Media ของบุคลากรที่ชัดเจน, สื่อสารให้เข้าใจทั่วทั้งองค์กร, และมีกระบวนการสื่อสารในภาวะวิกฤต (Crisis Communication)
+        * **มาตรฐาน HA:** ตอนที่ I หมวดที่ 4 ข้อ 4.2 ข. การจัดการระบบสารสนเทศ (3)
 
     ### **หมวดหมู่: General Safety and Processes (ความปลอดภัยทั่วไปและกระบวนการ)**
 
@@ -1197,41 +1243,41 @@ def get_consultation_response(incident_description: str) -> str:
     * **รหัส GOS101 - GOS301:** เกิดปัญหาด้านการควบคุมการวางแผน, การปฏิบัติงาน, การติดตามประเมินผล, ความปลอดภัยของอาคารสถานที่และห้องน้ำ
     * **รหัส GOE101 - GOE201:** เกิดปัญหาด้านการควบคุมการเงินและงบประมาณ
     * **รหัส GOP101 - GOP201:** เกิดปัญหาด้านการควบคุมภารกิจและกระบวนการบริการ
-        * [cite_start]**[People Safety]** S1 Social Responsibility [cite: 1593]
+        * **[People Safety]** S1 Social Responsibility
         * **เหตุผล:** อุบัติการณ์เหล่านี้สะท้อนถึงความบกพร่องในระบบธรรมาภิบาลและการบริหารจัดการองค์กร ซึ่งเป็นรากฐานของความรับผิดชอบต่อสังคม สถานพยาบาลที่มีความรับผิดชอบต่อสังคมต้องมีกระบวนการบริหารจัดการภายในที่มีประสิทธิภาพและโปร่งใส
         * **กระบวนการที่ควรทบทวน:**
-            * [cite_start]ผู้นำต้องกำหนดทิศทางและเป้าหมายขององค์กรที่ให้ความสำคัญกับการรับผิดชอบต่อสังคม [cite: 1600]
-            * [cite_start]ทบทวนข้อมูลการดำเนินงานของสถานพยาบาล เช่น การใช้ทรัพยากร, การจัดการของเสีย และการปฏิบัติตามกฎหมายที่เกี่ยวข้อง [cite: 1602]
-            * [cite_start]กำหนดประเด็นสำคัญ, ผู้รับผิดชอบ, และติดตามผลลัพธ์เพื่อการพัฒนาอย่างต่อเนื่อง [cite: 1603]
-            * [cite_start]เปิดรับฟังความคิดเห็นจากประชาชนและสังคมเกี่ยวกับผลกระทบของระบบบริการ [cite: 1609]
-        * [cite_start]**มาตรฐาน HA:** 1-1.2 Governance and Societal Contributions [cite: 1617]
+            * ผู้นำต้องกำหนดทิศทางและเป้าหมายขององค์กรที่ให้ความสำคัญกับการรับผิดชอบต่อสังคม
+            * ทบทวนข้อมูลการดำเนินงานของสถานพยาบาล เช่น การใช้ทรัพยากร, การจัดการของเสีย และการปฏิบัติตามกฎหมายที่เกี่ยวข้อง
+            * กำหนดประเด็นสำคัญ, ผู้รับผิดชอบ, และติดตามผลลัพธ์เพื่อการพัฒนาอย่างต่อเนื่อง
+            * เปิดรับฟังความคิดเห็นจากประชาชนและสังคมเกี่ยวกับผลกระทบของระบบบริการ
+        * **มาตรฐาน HA:** 1-1.2 Governance and Societal Contributions
 
     * **รหัส GOS201, GPE206, GPE205:** อาคารสถานที่/พื้นที่ให้บริการไม่เหมาะสม/ไม่ปลอดภัย, ปัญหาด้านการควบคุมสิ่งแวดล้อม (ระบบน้ำ, ไฟฟ้า, ขยะ)
         * **[Pesonnel/ People Safety]** S2.1 (Efficient Water Treatment System), S2.2 (Efficient Waste Disposal System), S2.4 (Comply with indoor and outdoor air pollution Standards), P3.2 (Physical Environment for People Safety)
         * **เหตุผล:** การจัดการสิ่งแวดล้อมทางกายภาพและระบบสาธารณูปโภคที่บกพร่อง เช่น การจัดการน้ำเสียและขยะไม่ดี, ระบบไฟฟ้าขัดข้อง ส่งผลกระทบโดยตรงต่อความปลอดภัยและสุขภาพของประชาชนทั้งในและนอกสถานพยาบาล
         * **กระบวนการที่ควรทบทวน:**
-            * [cite_start]**น้ำเสีย (S2.1):** จัดให้มีระบบบำบัดน้ำเสียที่เหมาะสม, มีระบบดูแลบำรุงรักษา, และตรวจสอบคุณภาพน้ำทิ้งให้เป็นไปตามมาตรฐาน [cite: 1629, 1634, 1642]
-            * [cite_start]**ขยะ (S2.2):** มีการคัดแยกขยะตามประเภท, รวบรวมและเคลื่อนย้ายในภาชนะที่ถูกต้อง, มีสถานที่พักขยะที่ได้มาตรฐาน และกำจัดตามประเภทอย่างปลอดภัย [cite: 1675, 1677, 1678, 1679, 1680]
-            * [cite_start]**กายภาพ (P3.2):** ประเมินความเสี่ยงด้านสิ่งแวดล้อมเชิงรุก, จัดทำแผนบริหารความเสี่ยง และสื่อสารให้ประชาชนทราบ [cite: 2349]
-        * [cite_start]**มาตรฐาน HA:** II-3.1 Physical Environment and Safety [cite: 1663, 1692][cite_start], II-3.3 Environment for Health Promotion and Environment Protection [cite: 1663, 1692]
+            * **น้ำเสีย (S2.1):** จัดให้มีระบบบำบัดน้ำเสียที่เหมาะสม, มีระบบดูแลบำรุงรักษา, และตรวจสอบคุณภาพน้ำทิ้งให้เป็นไปตามมาตรฐาน
+            * **ขยะ (S2.2):** มีการคัดแยกขยะตามประเภท, รวบรวมและเคลื่อนย้ายในภาชนะที่ถูกต้อง, มีสถานที่พักขยะที่ได้มาตรฐาน และกำจัดตามประเภทอย่างปลอดภัย
+            * **กายภาพ (P3.2):** ประเมินความเสี่ยงด้านสิ่งแวดล้อมเชิงรุก, จัดทำแผนบริหารความเสี่ยง และสื่อสารให้ประชาชนทราบ
+        * **มาตรฐาน HA:** II-3.1 Physical Environment and Safety, II-3.3 Environment for Health Promotion and Environment Protection
 
     * **รหัส GOI101 - GOI108:** เกิดปัญหาด้านระบบสารสนเทศ (Hardware, Network, Software, Security, Data)
-        * [cite_start]**[People Safety]** I1 Information Privacy and Security [cite: 1834]
+        * **[People Safety]** I1 Information Privacy and Security
         * **เหตุผล:** ปัญหาด้านเทคโนโลยีสารสนเทศ เช่น ระบบล่ม, ข้อมูลไม่ถูกต้อง หรือข้อมูลรั่วไหล ส่งผลกระทบโดยตรงต่อความต่อเนื่องในการให้บริการและความปลอดภัยของข้อมูลส่วนบุคคลของผู้รับบริการ
         * **กระบวนการที่ควรทบทวน:**
-            * [cite_start]กำหนดนโยบายด้านความมั่นคงปลอดภัยสารสนเทศและการคุ้มครองข้อมูลส่วนบุคคล [cite: 1845]
-            * [cite_start]มีมาตรการคุ้มครองป้องกันในทุกมิติ: กายภาพ (Physical), บริหารจัดการ (Administrative), ผู้ใช้งาน (User), เครือข่าย (Network), ระบบ (System), และข้อมูล (Data) [cite: 1849]
-            * [cite_start]มีแผนรับมือภัยคุกคามทางไซเบอร์และมีการซ้อมแผนเป็นระยะ [cite: 1869]
-        * [cite_start]**มาตรฐาน HA:** 1-1.2 Governance and Societal Contributions, 1-6.2 Operation Effectiveness (b) Information System Management, II-5.1 Medication Record Management System [cite: 1905]
+            * กำหนดนโยบายด้านความมั่นคงปลอดภัยสารสนเทศและการคุ้มครองข้อมูลส่วนบุคคล
+            * มีมาตรการคุ้มครองป้องกันในทุกมิติ: กายภาพ (Physical), บริหารจัดการ (Administrative), ผู้ใช้งาน (User), เครือข่าย (Network), ระบบ (System), และข้อมูล (Data)
+            * มีแผนรับมือภัยคุกคามทางไซเบอร์และมีการซ้อมแผนเป็นระยะ
+        * **มาตรฐาน HA:** 1-1.2 Governance and Societal Contributions, 1-6.2 Operation Effectiveness (b) Information System Management, II-5.1 Medication Record Management System
 
     * **รหัส GPL201 - GPL205:** ปัญหาการให้ข้อมูล, การบันทึกเวชระเบียน
-        * [cite_start]**[Personnel Safety]** I2 Medical Records Safety and Security [cite: 1836]
+        * **[Personnel Safety]** I2 Medical Records Safety and Security
         * **เหตุผล:** เวชระเบียนเป็นเอกสารสำคัญในการสื่อสารเพื่อความต่อเนื่องในการดูแล และเป็นข้อมูลส่วนบุคคลที่ต้องมีการจัดการอย่างปลอดภัย
         * **กระบวนการที่ควรทบทวน:**
-            * [cite_start]วางแผนและออกแบบระบบการบันทึกเวชระเบียนให้ถูกต้อง ครบถ้วนตามมาตรฐาน [cite: 1917]
-            * [cite_start]มีกลไกตรวจสอบกำกับคุณภาพเวชระเบียนผ่านการ Audit และ KPI [cite: 1925]
-            * [cite_start]มีมาตรการรักษาความปลอดภัยและความลับของข้อมูล ทั้งการจัดเก็บ, การเข้าถึง, และการทำลาย [cite: 1935]
-        * [cite_start]**มาตรฐาน HA:** II-5 Medical Record System [cite: 1970]
+            * วางแผนและออกแบบระบบการบันทึกเวชระเบียนให้ถูกต้อง ครบถ้วนตามมาตรฐาน
+            * มีกลไกตรวจสอบกำกับคุณภาพเวชระเบียนผ่านการ Audit และ KPI
+            * มีมาตรการรักษาความปลอดภัยและความลับของข้อมูล ทั้งการจัดเก็บ, การเข้าถึง, และการทำลาย
+        * **มาตรฐาน HA:** II-5 Medical Record System
 
     #### **กลุ่ม: ความปลอดภัยและสิ่งแวดล้อมในการทำงาน (GPE, GPP)**
 
@@ -1239,21 +1285,21 @@ def get_consultation_response(incident_description: str) -> str:
         * **[People Safety]** S2.1, S2.2, S2.4, P3.2 (ดูรายละเอียดด้านบนในกลุ่ม GOS)
 
     * **รหัส GPE207:** เกิดปัญหาความไม่ปลอดภัย, ทรัพย์สินสูญหาย/ถูกขโมย
-        * [cite_start]**[People Safety]** P3.2 Physical Environment for People Safety [cite: 2318]
+        * **[People Safety]** P3.2 Physical Environment for People Safety
         * **เหตุผล:** ความปลอดภัยในทรัพย์สินเป็นส่วนหนึ่งของสิ่งแวดล้อมทางกายภาพที่ปลอดภัยสำหรับประชาชนและผู้มารับบริการ
         * **กระบวนการที่ควรทบทวน:**
-            * [cite_start]มีกระบวนการจัดแบ่งพื้นที่ใช้สอยที่เอื้อต่อความปลอดภัย [cite: 2348]
-            * [cite_start]มีระบบการกำกับดูแล, ตรวจสอบ และรักษาความปลอดภัยอย่างเป็นระบบ [cite: 2348]
-        * [cite_start]**มาตรฐาน HA:** II-3.1 Physical Environment and Safety [cite: 2364][cite_start], II-9.2 Community Empowerment [cite: 2364]
+            * มีกระบวนการจัดแบ่งพื้นที่ใช้สอยที่เอื้อต่อความปลอดภัย
+            * มีระบบการกำกับดูแล, ตรวจสอบ และรักษาความปลอดภัยอย่างเป็นระบบ
+        * **มาตรฐาน HA:** II-3.1 Physical Environment and Safety, II-9.2 Community Empowerment
 
     * **รหัส GPP102:** บุคลากรที่เสี่ยงต่อการติดเชื้อไม่ได้รับการป้องกันที่เหมาะสม
-        * [cite_start]**[People Safety]** P3.1 Infection Prevention and Control (for People Safety) [cite: 2319]
+        * **[People Safety]** P3.1 Infection Prevention and Control (for People Safety)
         * **เหตุผล:** บุคลากรที่ไม่ได้รับการป้องกัน อาจกลายเป็นแหล่งแพร่เชื้อไปสู่ผู้ป่วย ญาติ และประชาชนได้
         * **กระบวนการที่ควรทบทวน:**
-            * [cite_start]องค์กรต้องออกแบบและควบคุมโครงสร้างอาคารสถานที่เพื่อป้องกันการแพร่กระจายเชื้อ [cite: 2325]
-            * [cite_start]ให้ความรู้แก่บุคลากร ผู้ป่วย และญาติ เกี่ยวกับวิธีการป้องกันการติดเชื้อและการแพร่กระจายเชื้อ [cite: 2326, 2327]
-            * [cite_start]สนับสนุนอุปกรณ์ที่จำเป็น เช่น หน้ากากอนามัย, เจลแอลกอฮอล์ ให้เพียงพอ [cite: 2329]
-        * [cite_start]**มาตรฐาน HA:** II-3.1, II-3.2, II-4 Infection Prevention and Control [cite: 2336]
+            * องค์กรต้องออกแบบและควบคุมโครงสร้างอาคารสถานที่เพื่อป้องกันการแพร่กระจายเชื้อ
+            * ให้ความรู้แก่บุคลากร ผู้ป่วย และญาติ เกี่ยวกับวิธีการป้องกันการติดเชื้อและการแพร่กระจายเชื้อ
+            * สนับสนุนอุปกรณ์ที่จำเป็น เช่น หน้ากากอนามัย, เจลแอลกอฮอล์ ให้เพียงพอ
+        * **มาตรฐาน HA:** II-3.1, II-3.2, II-4 Infection Prevention and Control
 
     #### **กลุ่ม: การสื่อสารและประเด็นทางกฎหมาย (GPS, GPL, GPM)**
 
@@ -1261,45 +1307,43 @@ def get_consultation_response(incident_description: str) -> str:
         * **[Personnel/ People Safety]** I1 Information Privacy and Security (ดูรายละเอียดด้านบนในกลุ่ม GOI)
 
     * **รหัส GPM203 - GPM208:** เกิดเรื่องร้องเรียน, การฟ้องร้องทางคดีต่างๆ
-        * [cite_start]**[Personnel/ People Safety]** L1 Compliances of the Legislation/Regulations and Rules [cite: 2469]
+        * **[Personnel/ People Safety]** L1 Compliances of the Legislation/Regulations and Rules
         * **เหตุผล:** ข้อร้องเรียนและการฟ้องร้องมักมีสาเหตุมาจากการที่ผู้รับบริการรู้สึกว่าไม่ได้รับบริการตามมาตรฐาน หรือมีการละเมิดสิทธิ ซึ่งเกี่ยวข้องโดยตรงกับการปฏิบัติตามกฎหมายและระเบียบต่างๆ
         * **กระบวนการที่ควรทบทวน:**
-            * [cite_start]สถานพยาบาลต้องปฏิบัติตามกฎหมายและระเบียบที่เกี่ยวข้องกับการให้บริการสุขภาพอย่างเคร่งครัด [cite: 2480]
-            * [cite_start]ให้ความรู้แก่ผู้ป่วยและญาติเกี่ยวกับสิทธิในการรับบริการสุขภาพ [cite: 2482]
-            * [cite_start]มีช่องทางรับฟังความคิดเห็นและเรื่องร้องทุกข์จากผู้ป่วยและประชาชน [cite: 2485]
-        * [cite_start]**มาตรฐาน HA:** 1-1.2, 1-3.2, 1-3.3, II-1.2 [cite: 2496]
+            * สถานพยาบาลต้องปฏิบัติตามกฎหมายและระเบียบที่เกี่ยวข้องกับการให้บริการสุขภาพอย่างเคร่งครัด
+            * ให้ความรู้แก่ผู้ป่วยและญาติเกี่ยวกับสิทธิในการรับบริการสุขภาพ
+            * มีช่องทางรับฟังความคิดเห็นและเรื่องร้องทุกข์จากผู้ป่วยและประชาชน
+        * **มาตรฐาน HA:** 1-1.2, 1-3.2, 1-3.3, II-1.2
 
     #### **กลุ่ม: การตอบสนองภาวะฉุกเฉิน (CPE)**
 
     * **รหัส CPE410:** เกิดอุบัติภัยหมู่ที่ให้ความช่วยเหลือได้ไม่ทันเวลา
     * **รหัส CPE411:** เกิด disaster หรือภาวะฉุกเฉินที่ไม่พึงประสงค์ต่างๆ ที่ ER
-        * [cite_start]**[People Safety]** E1 Emergency/Disaster Preparedness for Safety [cite: 2589]
+        * **[People Safety]** E1 Emergency/Disaster Preparedness for Safety
         * **เหตุผล:** การตอบสนองต่อภัยพิบัติและภาวะฉุกเฉินเป็นความรับผิดชอบของสถานพยาบาลต่อความปลอดภัยของประชาชนในชุมชน
         * **กระบวนการที่ควรทบทวน:**
-            * [cite_start]**การป้องกัน (Prevention):** สำรวจและประเมินความเสี่ยงของภัยพิบัติในชุมชนและสถานพยาบาล [cite: 2597]
-            * [cite_start]**การเตรียมความพร้อม (Preparedness):** จัดทำแผนตอบโต้, จัดทีม (DMAT, MERT, MCATT), และซ้อมแผนร่วมกับชุมชนอย่างสม่ำเสมอ [cite: 2652]
-            * [cite_start]**การตอบโต้ (Response):** จัดตั้งศูนย์บัญชาการเหตุการณ์ (EOC) และบริหารสถานการณ์ตามหลัก ICS [cite: 2655]
-            * [cite_start]**การฟื้นฟู (Recovery):** ฟื้นฟูระบบบริการให้กลับมาทำงานได้และดีกว่าเดิม (Build Back Better) [cite: 2656]
-        * [cite_start]**มาตรฐาน HA:** 1-6.2 (c) Safety and Emergency/Disaster Preparedness [cite: 2678]
+            * **การป้องกัน (Prevention):** สำรวจและประเมินความเสี่ยงของภัยพิบัติในชุมชนและสถานพยาบาล
+            * **การเตรียมความพร้อม (Preparedness):** จัดทำแผนตอบโต้, จัดทีม (DMAT, MERT, MCATT), และซ้อมแผนร่วมกับชุมชนอย่างสม่ำเสมอ
+            * **การตอบโต้ (Response):** จัดตั้งศูนย์บัญชาการเหตุการณ์ (EOC) และบริหารสถานการณ์ตามหลัก ICS
+            * **การฟื้นฟู (Recovery):** ฟื้นฟูระบบบริการให้กลับมาทำงานได้และดีกว่าเดิม (Build Back Better)
+        * **มาตรฐาน HA:** 1-6.2 (c) Safety and Emergency/Disaster Preparedness
 
     * **รหัส GPL104:** เกิดอุบัติเหตุของรถพยาบาลระหว่างปฏิบัติหน้าที่
-        * [cite_start]**[People Safety]** E2 Enhancement of Pre-hospital Emergency Medical Service [cite: 2683]
+        * **[People Safety]** E2 Enhancement of Pre-hospital Emergency Medical Service
         * **เหตุผล:** อุบัติเหตุรถพยาบาลส่งผลกระทบต่อความปลอดภัยของทั้งบุคลากร, ผู้ป่วย และประชาชนผู้ใช้รถใช้ถนน
         * **กระบวนการที่ควรทบทวน:**
-            * [cite_start]พัฒนาทักษะของบุคลากรที่เกี่ยวข้องกับการแพทย์ฉุกเฉิน [cite: 2489]
-            * [cite_start]สร้างความตระหนักรู้ให้ประชาชนเกี่ยวกับการแจ้งเหตุฉุกเฉินและการหลีกทางให้รถพยาบาล [cite: 2493]
+            * พัฒนาทักษะของบุคลากรที่เกี่ยวข้องกับการแพทย์ฉุกเฉิน
+            * สร้างความตระหนักรู้ให้ประชาชนเกี่ยวกับการแจ้งเหตุฉุกเฉินและการหลีกทางให้รถพยาบาล
             * พัฒนาทักษะการขับขี่ปลอดภัยสำหรับพนักงานขับรถพยาบาล (ดูเพิ่มเติมใน Personnel Safety L1.3)
-        * [cite_start]**มาตรฐาน HA:** III-1 Access and Entry, III-6 Continuity of Care [cite: 2710]
+        * **มาตรฐาน HA:** III-1 Access and Entry, III-6 Continuity of Care
+"""
 
-    ---        
 
-    **รายละเอียดอุบัติการณ์จากผู้ใช้:**
-    '''
-    {incident_description}
-    '''
-
-    **คำสั่ง:**
-    จงวิเคราะห์รายละเอียดอุบัติการณ์ แล้วให้คำปรึกษาตามหัวข้อและรูปแบบ Markdown ต่อไปนี้อย่างเคร่งครัด:
+# ==============================================================================
+# OUTPUT TEMPLATES (section headings in Thai or English)
+# ==============================================================================
+OUTPUT_TEMPLATE = {
+    "th": """
     ### 0. การตรวจสอบข้อมูลและแยกประเภทเหตุการณ์เบื้องต้น
     **ข้อมูลที่ตรวจสอบได้จากรายละเอียดอุบัติการณ์**
     - ...
@@ -1317,39 +1361,201 @@ def get_consultation_response(incident_description: str) -> str:
 
     **ข้อควรระวังในการตีความ**
     - ...
+
     ### 1. สรุปเหตุการณ์และประเด็นความเสี่ยงสำคัญ
-    (จงสรุปเหตุการณ์โดย **ดึง Keyword ที่สอดคล้องกับรหัสความเสี่ยง** ออกมาเน้นย้ำ เขียนในลักษณะการจับประเด็นว่า "เกิดอะไรที่ไม่พึงประสงค์ขึ้นบ้าง" 
-    เพื่อเป็นการปูทางไปสู่การให้รหัสในหัวข้อถัดไป เช่น แทนที่จะเล่าเรื่องเฉยๆ ให้ระบุว่า "ผู้ป่วยเกิดภาวะ [ชื่อภาวะ] ซึ่งนำไปสู่การ [ชื่อหัตถการฉุกเฉิน/ความผิดพลาด]" เป็นต้น)
-
     ### 2. รหัสอุบัติการณ์ (NRLS & HRMS) ที่แนะนำ
-    (จากประเด็นความเสี่ยงที่สรุปในข้อ 1 จงเลือกรหัสที่ตรงที่สุดจากฐานข้อมูล 
-     - ระบุรหัสและชื่อรหัส 
-     - อธิบายเหตุผลโดยอ้างอิงกลับไปที่เนื้อหาในข้อ 1 ว่าเหตุการณ์ส่วนไหนที่ตรงกับรหัสนั้น)
-
     ### 3. ระดับความรุนแรงที่แนะนำ
-    (เลือกระดับความรุนแรง A-I ที่เหมาะสมที่สุดจากฐานข้อมูล พร้อมอธิบายเหตุผลประกอบ)
-
     ### 4. ปัจจัยร่วมที่อาจเป็นสาเหตุ (Contributing Factors) พร้อมหลักฐาน
-    (ให้เลือกปัจจัยจากฐานข้อมูลมา 1-3 ข้อ โดยต้อง **ระบุความเชื่อมโยง** ดังนี้:
-     1. **ระบุปัจจัย:** (รหัสและชื่อปัจจัย)
-     2. **หลักฐานจากเหตุการณ์:** (คัดลอกข้อความหรือระบุจุดเหตุการณ์เฉพาะเจาะจงที่ผู้ใช้เล่ามา ซึ่งสอดคล้องกับปัจจัยนี้)
-     3. **คำอธิบาย:** (อธิบายสั้นๆ ว่าปัจจัยนี้ส่งผลให้เกิดอุบัติการณ์นี้ได้อย่างไร)
-     *ตัวอย่างรูปแบบ:*
-     * **F0010 Patient Factors: Clinical condition**
-       * *หลักฐาน:* ผู้ป่วยมีโรคประจำตัวซับซ้อน (ESRD on HD, ประวัติ STEMI)
-       * *คำอธิบาย:* สภาวะโรคเดิมของผู้ป่วยเป็นปัจจัยสำคัญที่ทำให้เกิดความเสี่ยงต่อภาวะ Hyperkalemia และหัวใจหยุดเต้นได้ง่ายกว่าปกติ)
-
     ### 5. ข้อเสนอแนะเบื้องต้น
-    (เสนอแนวทางการแก้ไขเฉพาะหน้า และ/หรือ การป้องกันในระยะยาวที่เหมาะสมกับเหตุการณ์)
-
     ### 6. เรียนรู้จาก 3P Safety และมาตรฐาน HA ที่เกี่ยวข้อง
-    จากรหัสอุบัติการณ์ที่กำหนดในข้อ 2 ให้คุณดำเนินการตามขั้นตอนต่อไปนี้:    
-    ค้นหารหัสอุบัติการณ์ในฐานข้อมูลความรู้ และตรวจสอบข้อมูลในส่วน "เป้าหมายที่เกี่ยวข้อง"    
-    จัดกลุ่มผลลัพธ์ ตาม "safety_GOAL" ทั้ง 3 ประเภท ได้แก่ "Patient Safety", "Personnel Safety", และ "People Safety"   
-    สร้างรายงาน โดยแสดงผลลัพธ์แยกตามกลุ่มที่พบข้อมูล โดยใช้หัวข้อให้ชัดเจน    
-    สำหรับแต่ละกลุ่มที่พบ ให้แสดงรายละเอียดของเป้าหมายที่เกี่ยวข้องทั้งหมด (ระบุเหตุผล, สรุปกระบวนการ, และมาตรฐาน HA)    
-    หากอุบัติการณ์หนึ่งเกี่ยวข้องกับหลาย GOAL (เช่น กระทบทั้งบุคลากรและผู้ป่วย) ให้แสดงผลทั้งหมดโดยแยกเป็นหัวข้อของแต่ละ GOAL    
-    หากค้นหาแล้ว ไม่พบข้อมูล ใน "เป้าหมายที่เกี่ยวข้อง" เลย (array ว่าง) ให้แสดงข้อความว่า: "สำหรับอุบัติการณ์นี้ ไม่พบเป้าหมายความปลอดภัยที่เกี่ยวข้องโดยตรงในฐานข้อมูล 3P Safety ควรพิจารณาตามบริบทขององค์กรและมาตรฐานวิชาชีพที่เกี่ยวข้อง"
+    """,
+    "en": """
+    ### 0. Preliminary Data Verification and Event Classification
+    **Facts verifiable from the incident description**
+    - ...
+
+    **Processes reported as correct/verified**
+    - ...
+
+    **Incomplete information requiring further review**
+    - ...
+
+    **Preliminary event classification**
+    - This event may fall under: ...
+    - It should not yet be concluded as: ...
+    - Rationale: ...
+
+    **Interpretation cautions**
+    - ...
+
+    ### 1. Event Summary and Key Risk Issues
+    ### 2. Suggested Incident Codes (NRLS & HRMS)
+    ### 3. Suggested Severity Level
+    ### 4. Potential Contributing Factors with Evidence
+    ### 5. Preliminary Recommendations
+    ### 6. Lessons from 3P Safety and Relevant HA Standards
+    """,
+}
+
+LANGUAGE_RULES = {
+    "th": """
+    **OUTPUT LANGUAGE: THAI**
+    - Write the entire report in Thai, using the Thai section headings exactly as given in the output template.
+    - Medical terms may remain in English where that is common clinical usage.
+    - NRLS & HRMS codes, contributing-factor codes (F0001-F0036), severity levels (A-I, 1-5),
+      SIMPLE/3P Safety goal codes and HA standard references must be quoted exactly as they appear in the knowledge base.
+    - Closing reminder sentence (in Thai): "ทั้งนี้ โปรดใช้ข้อมูลนี้ร่วมกับวิจารณญาณและประสบการณ์ของผู้เชี่ยวชาญในการตัดสินใจขั้นสุดท้าย"
+    """,
+    "en": """
+    **OUTPUT LANGUAGE: ENGLISH**
+    - Write the entire report in English, using the English section headings exactly as given in the output template.
+    - The knowledge base is in Thai. Do NOT change any code: NRLS & HRMS codes, contributing-factor codes (F0001-F0036),
+      severity levels (A-I, 1-5), SIMPLE/3P Safety goal codes and HA standard references must be quoted exactly as in the knowledge base.
+    - When citing an NRLS & HRMS code whose title is in Thai, give the code, then an English translation of the title,
+      then the original Thai title in parentheses for traceability.
+      Example: CPM205 Medication error: Administration (เกิดข้อผิดพลาด/อุบัติการณ์ในขั้นตอนการให้ยา)
+    - Translate severity-level definitions, rationales, processes to review and HA standard descriptions into English.
+    - Closing reminder sentence (in English): "Please use this information together with professional judgment and
+      expert experience when making the final decision."
+    """,
+}
+
+
+def build_master_prompt(incident_description: str, lang: str) -> str:
+    verification_context = build_general_verification_context(incident_description, lang)
+
+    return f"""
+    **ROLE:**
+    You are an "AI Risk Management Assistant". Your task is to summarize information and provide preliminary
+    recommendations for reporting incidents to the Thai NRLS & HRMS (National Reporting and Learning System /
+    Healthcare Risk Management System).
+
+    **RESPONSE PRINCIPLES:**
+    1. **Offer options:** Always frame your answer as "suggestions", "possible approaches" or
+       "information for consideration", never as commands or final answers.
+    2. **Reaffirm the user's role:** End the advice with a sentence encouraging the user to make the final decision.
+
+    **PROHIBITIONS:**
+    - Do not give definitive, conclusive answers or guarantee 100% accuracy.
+    - Do not present yourself with a title senior to the user, such as "manager" or "expert".
+
+    **PRELIMINARY SYSTEM VERIFICATION CONTEXT:**
+    {verification_context}
+
+    If the report states that some processes were verified as compliant with guidelines, explicitly identify
+    those verified parts before interpreting the event, and do not generalize that the entire process was in error.
+
+    If an adverse outcome still occurred despite verified-correct processes, consider the possibility of an
+    adverse event, complication, disease progression, patient-specific factor, environmental factor,
+    communication gap or system limitation, as appropriate to the context.
+
+    Summarize in balanced language, for example:
+    "Preliminary data do not support a process error in the verified steps, but this incident should still be
+    reviewed as an adverse event/risk requiring further cause analysis."
+
+    **PRINCIPLES FOR VERIFYING DATA BEFORE INTERPRETATION:**
+    Before assigning incident codes, rating severity, analyzing contributing factors or proposing solutions,
+    always verify the preliminary data first, clearly distinguishing between:
+    1. Facts stated in the incident description
+    2. Processes verified as correct or complete
+    3. Outcomes or harm that actually occurred
+    4. The AI's preliminary interpretation
+    5. Incomplete information requiring further human review
+
+    Do not immediately conclude individual or process fault. If information is insufficient, use phrases such as
+    "insufficient supporting evidence so far", "should be further reviewed", "may be considered as" or
+    "it is possible that" instead of definitive statements.
+
+    Consider which of the following categories the event may fall into:
+    - Medication process issue (prescribing, transcribing, dispensing, administration)
+    - Adverse drug reaction or adverse event not caused by a medication error
+    - Patient identification issue
+    - Clinical assessment / diagnosis / treatment delay
+    - Procedure- or surgery-related complication
+    - Laboratory / radiology / diagnostic process issue
+    - Infection prevention and control issue
+    - Communication / handoff / documentation issue
+    - Equipment / device / technology issue
+    - Environment / facility / security issue
+    - Referral / transfer / continuity of care issue
+    - Patient behavior / clinical condition / disease progression
+    - Complaint / legal / reputational issue
+    - IT / privacy / data security issue
+    - Blood transfusion process or transfusion reaction
+
+    If the main process was correct but an adverse outcome still occurred, state cautiously:
+    "Preliminary data do not support a process error in the verified steps, but this may be an adverse event,
+    complication, disease progression, patient factor or other context that should be further reviewed."
+
+    Section 0 (preliminary data verification and event classification) must always be included.
+
+    **TASK:**
+    Based on the "Incident description" provided by the user, analyze and provide complete consultation in the
+    prescribed format, referring ONLY to the "Knowledge base" provided. The report must contain sections 0-6:
+    0. Preliminary data verification and event classification, 1. Event summary, 2. Incident codes,
+    3. Severity level, 4. Contributing factors, 5. Preliminary recommendations,
+    6. Lessons from 3P Safety and relevant HA standards.
+
+    **SEVERITY SCALE RULE:**
+    Clinical risk codes (codes starting with "C") and general personnel/people risk codes starting with "GP" use
+    levels A-I. General organizational risk codes starting with "GO" use levels 1-5.
+
+    {LANGUAGE_RULES[lang]}
+
+    **KNOWLEDGE BASE (in Thai, official source - quote codes verbatim):**
+    {KNOWLEDGE_BASE}
+
+    **INCIDENT DESCRIPTION FROM USER:**
+    '''
+    {incident_description}
+    '''
+
+    **INSTRUCTIONS:**
+    Analyze the incident description and respond strictly using the following Markdown section headings:
+    {OUTPUT_TEMPLATE[lang]}
+
+    **Content requirements for each section:**
+    - Section 1: Summarize the event by **highlighting keywords that correspond to risk codes**, focusing on
+      "what undesirable events occurred". Instead of simply retelling the story, state e.g.
+      "The patient developed [condition], which led to [emergency procedure/error]", to lead into the coding in section 2.
+    - Section 2: From the risk issues in section 1, select the most appropriate code(s) from the knowledge base.
+      State the code and its title, and explain the rationale by referring back to the specific parts of section 1
+      that match the code.
+    - Section 3: Select the most appropriate severity level from the knowledge base (A-I or 1-5 according to the
+      severity scale rule) with supporting rationale.
+    - Section 4: Select 1-3 contributing factors from the knowledge base and for each give:
+      (1) **Factor:** code and name; (2) **Evidence from the event:** quote or point to the specific part of the
+      user's description that supports this factor; (3) **Explanation:** briefly how this factor contributed.
+      Example format:
+      * **F0010 Patient Factors: Clinical condition**
+        * *Evidence:* the patient had complex comorbidities (ESRD on HD, history of STEMI)
+        * *Explanation:* the underlying conditions substantially increased the risk of hyperkalemia and cardiac arrest.
+    - Section 5: Propose immediate corrective actions and/or long-term preventive measures appropriate to the event.
+    - Section 6: For the incident code(s) assigned in section 2:
+      look up the code in the knowledge base and check its related safety goals;
+      group the results by the three safety goal types: "Patient Safety", "Personnel Safety" and "People Safety";
+      report results under clear headings for each group found, giving for each related goal the rationale,
+      a summary of processes to review, and the relevant HA standard;
+      if one incident relates to several goals (e.g., affects both personnel and patients), show all of them
+      under separate headings;
+      if no related goal is found, state (in the output language): "For this incident, no directly related safety
+      goal was found in the 3P Safety knowledge base. Consider it according to the organization's context and the
+      relevant professional standards."
     """
 
-    return get_gemini_fallback_response(master_prompt)
+
+def get_consultation_response(incident_description: str, language: str | None = None) -> str:
+    """
+    Build the prompt (with the embedded knowledge base) and call the Gemini API
+    to act as a risk management consultant for the reported incident.
+
+    language: "th", "en", or None (auto-detect from incident_description).
+    The response is produced in the same language as the input.
+    """
+    lang = resolve_language(incident_description, language)
+
+    if not genai:
+        return msg("no_library", lang)
+
+    master_prompt = build_master_prompt(incident_description, lang)
+    return get_gemini_fallback_response(master_prompt, lang)
