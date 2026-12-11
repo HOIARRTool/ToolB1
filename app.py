@@ -16,7 +16,7 @@ import streamlit as st
 import os # Make sure os is imported
 import pandas as pd
 from streamlit_modal import Modal
-from ai_assistant import get_consultation_response
+from ai_assistant import get_consultation_response, detect_language
 from pathlib import Path
 import base64
 from datetime import datetime, date
@@ -32,6 +32,167 @@ try:
 except ImportError:
     genai = None
 from risk_register_assistant import get_risk_register_consultation
+
+# ==============================================================================
+# UI LANGUAGE (Thai / English)
+# - The language toggle sits at the top of the sidebar
+# - Internal menu keys stay in Thai (used for page routing and click logging);
+#   only the labels shown on screen change
+# ==============================================================================
+def ui_lang() -> str:
+    return "en" if st.session_state.get("ui_lang_choice") == "English" else "th"
+
+
+def t(key: str) -> str:
+    return UI_TEXT[key][ui_lang()]
+
+
+def menu_label(option: str) -> str:
+    return MENU_LABELS.get(option, {}).get(ui_lang(), option)
+
+
+MENU_LABELS = {
+    "คู่มือการใช้งาน": {"th": "คู่มือการใช้งาน", "en": "User Guide"},
+    "RCA Helpdesk (AI Assistant)": {"th": "RCA Helpdesk (AI Assistant)", "en": "RCA Helpdesk (AI Assistant)"},
+    "จัดการข้อมูล (Admin)": {"th": "จัดการข้อมูล (Admin)", "en": "Data Management (Admin)"},
+    "แดชบอร์ดสรุปภาพรวม": {"th": "แดชบอร์ดสรุปภาพรวม", "en": "Overview Dashboard"},
+    "Incidents Analysis": {"th": "Incidents Analysis", "en": "Incidents Analysis"},
+    "Risk Matrix (Interactive)": {"th": "Risk Matrix (Interactive)", "en": "Risk Matrix (Interactive)"},
+    "Risk Register Assistant": {"th": "Risk Register Assistant", "en": "Risk Register Assistant"},
+    "Heatmap รายเดือน": {"th": "Heatmap รายเดือน", "en": "Monthly Heatmap"},
+    "Sentinel Events & Top 10": {"th": "Sentinel Events & Top 10", "en": "Sentinel Events & Top 10"},
+    "Sankey: ภาพรวม": {"th": "Sankey: ภาพรวม", "en": "Sankey: Overview"},
+    "Sankey: มาตรฐานสำคัญจำเป็นต่อความปลอดภัย 9 ข้อ": {
+        "th": "Sankey: มาตรฐานสำคัญจำเป็นต่อความปลอดภัย 9 ข้อ",
+        "en": "Sankey: 9 Essential Safety Standards (PSG9)"},
+    "สรุปอุบัติการณ์ตาม Safety Goals": {"th": "สรุปอุบัติการณ์ตาม Safety Goals",
+                                       "en": "Incident Summary by Safety Goals"},
+    "Persistence Risk Index": {"th": "Persistence Risk Index", "en": "Persistence Risk Index"},
+    "Early Warning: อุบัติการณ์ที่มีแนวโน้มสูงขึ้น": {"th": "Early Warning: อุบัติการณ์ที่มีแนวโน้มสูงขึ้น",
+                                                      "en": "Early Warning: Rising Incidents"},
+    "บทสรุปสำหรับผู้บริหาร": {"th": "บทสรุปสำหรับผู้บริหาร", "en": "Executive Summary"},
+}
+
+DATE_FILTER_LABELS = {
+    "ทั้งหมด": {"th": "ทั้งหมด", "en": "All"},
+    "ปีนี้": {"th": "ปีนี้", "en": "This year"},
+    "ไตรมาสนี้": {"th": "ไตรมาสนี้", "en": "This quarter"},
+    "เดือนนี้": {"th": "เดือนนี้", "en": "This month"},
+    "ปีที่แล้ว": {"th": "ปีที่แล้ว", "en": "Last year"},
+    "กำหนดเอง...": {"th": "กำหนดเอง...", "en": "Custom..."},
+}
+
+UI_TEXT = {
+    # ---------- Sidebar ----------
+    "select_section": {"th": "เลือกส่วนที่ต้องการแสดงผล:", "en": "Select a section to display:"},
+    "filter_header": {"th": "Filter by Date", "en": "Filter by Date"},
+    "filter_label": {"th": "เลือกช่วงเวลา:", "en": "Select period:"},
+    "date_range_label": {"th": "เลือกระหว่างวันที่:", "en": "Select date range:"},
+    "data_range": {"th": "ช่วงข้อมูล", "en": "Data range"},
+    "to": {"th": "ถึง", "en": "to"},
+    "n_months": {"th": "จำนวนเดือน", "en": "Number of months"},
+    "months_unit": {"th": "เดือน", "en": "months"},
+    "n_incidents": {"th": "จำนวนอุบัติการณ์", "en": "Number of incidents"},
+    "items_unit": {"th": "รายการ", "en": "records"},
+    "no_data_period_sidebar": {"th": "ไม่พบข้อมูลในช่วงเวลาที่ท่านเลือก",
+                               "en": "No data found for the selected period"},
+    "no_data_period_main": {"th": "ไม่พบข้อมูลในช่วงเวลาที่ท่านเลือก กรุณาเลือกช่วงเวลาอื่น",
+                            "en": "No data found for the selected period. Please choose another period."},
+    "acknowledgements": {
+        "th": """
+            **กิตติกรรมประกาศ:**
+            ขอขอบพระคุณ
+            - Prof. Shin Ushiro
+            - นพ.อนุวัฒน์ ศุภชุติกุล
+            - นพ.ก้องเกียรติ เกษเพ็ชร์
+            - พญ.ปิยวรรณ ลิ้มปัญญาเลิศ
+            - ภก.ปรมินทร์ วีระอนันตวัฒน์
+            - ผศ.ดร.นิเวศน์ กุลวงค์ (อ.ที่ปรึกษา)
+
+            เป็นอย่างสูง สำหรับการริเริ่ม เติมเต็ม สนับสนุน และสร้างแรงบันดาลใจ อันเป็นรากฐานสำคัญในการพัฒนาเครื่องมือนี้
+
+            ขอบพระคุณผู้เชี่ยวชาญในการตรวจสอบเครื่องมือ
+            - ศ.นพ.สงวนสิน รัตนเลิศ
+            - ผศ.ดร.นพ. ปวีณ ตั้งจิตต์พิสุทธิ์
+            - ผศ.ดร.นพ. อานนท์ จำลองกุล
+            - พว.ศิริลักษณ์  โพธิกุล
+            - พว.วราภรณ์ ภัทรมงคลเขตต์
+
+            และขอบพระคุณโรงพยาบาลที่เข้าร่วมการวิจัยทุกแห่งเป็นอย่างสูง สำหรับความอนุเคราะห์และเอื้อเฟื้อข้อมูลอันเป็นประโยชน์ยิ่งต่องานวิจัยฉบับนี้ ได้แก่:
+            - โรงพยาบาลบึงกาฬ จ.บึงกาฬ
+            - โรงพยาบาลแม่สาย จ.เชียงราย
+            - โรงพยาบาลสวนผึ้ง จ.ราชบุรี
+            - โรงพยาบาลเจ้าคุณไพบูลย์ พนมทวน จ.กาญจนบุรี
+            - โรงพยาบาลชะอวด จ.นครศรีธรรมราช
+            - โรงพยาบาลอุบลรักษ์ ธนบุรี จ.อุบลราชธานี
+            - โรงพยาบาลเขาชะเมาเฉลิมพระเกียรติ ๘๐ พรรษา จ.ระยอง
+            - โรงพยาบาลสมเด็จพระยุพราชเชียงของ จ. เชียงราย
+            - Kyushu University Hospital, Fukuoka, Japan (ศึกษาดูงาน)
+            - โรงพยาบาลกรุงเทพ จันทบุรี, จ.จันทบุรี (ศึกษาดูงาน)
+            - โรงพยาบาลศูนย์การแพทย์มหาวิทยาลัยแม่ฟ้าหลวง จ.เชียงราย (ต้นสังกัด)
+
+            """,
+        # NOTE: person names are kept in Thai; please check/replace with each person's
+        # official English spelling. Hospital names are romanized and should be verified.
+        "en": """
+            **Acknowledgements:**
+            Our deepest gratitude to
+            - Prof. Shin Ushiro
+            - นพ.อนุวัฒน์ ศุภชุติกุล
+            - นพ.ก้องเกียรติ เกษเพ็ชร์
+            - พญ.ปิยวรรณ ลิ้มปัญญาเลิศ
+            - ภก.ปรมินทร์ วีระอนันตวัฒน์
+            - ผศ.ดร.นิเวศน์ กุลวงค์ (Thesis advisor)
+
+            for initiating, complementing, supporting and inspiring the work that laid the foundation for this tool.
+
+            We thank the experts who validated the tool:
+            - ศ.นพ.สงวนสิน รัตนเลิศ
+            - ผศ.ดร.นพ. ปวีณ ตั้งจิตต์พิสุทธิ์
+            - ผศ.ดร.นพ. อานนท์ จำลองกุล
+            - พว.ศิริลักษณ์  โพธิกุล
+            - พว.วราภรณ์ ภัทรมงคลเขตต์
+
+            We are also deeply grateful to all participating hospitals for their kind cooperation and for generously sharing data that were invaluable to this research:
+            - Bueng Kan Hospital, Bueng Kan
+            - Mae Sai Hospital, Chiang Rai
+            - Suan Phueng Hospital, Ratchaburi
+            - Chao Khun Phaibun Phanom Thuan Hospital, Kanchanaburi
+            - Cha-uat Hospital, Nakhon Si Thammarat
+            - Ubonrak Thonburi Hospital, Ubon Ratchathani
+            - Khao Chamao Chalermprakiat 80 Phansa Hospital, Rayong
+            - Somdet Phra Yuppharat Chiang Khong Hospital, Chiang Rai
+            - Kyushu University Hospital, Fukuoka, Japan (study visit)
+            - Bangkok Hospital Chanthaburi, Chanthaburi (study visit)
+            - Mae Fah Luang University Medical Center Hospital, Chiang Rai (home institution)
+
+            """,
+    },
+    "thesis_note": {
+        "th": '<p style="font-size:12px; color:gray;">*เครื่องมือนี้เป็นส่วนหนึ่งของวิทยานิพนธ์ IMPLEMENTING THE  HOSPITAL OCCURRENCE/INCIDENT ANALYSIS & RISK REGISTER (HOIA-RR TOOL) IN THAI HOSPITALS: A STUDY ON EFFECTIVE ADOPTION โดย นางสาววิลาศินี  เขื่อนแก้ว นักศึกษาปริญญาโท สำนักวิชาวิทยาศาสตร์สุขภาพ มหาวิทยาลัยแม่ฟ้าหลวง</p>',
+        # NOTE: please check the English spelling of the author's name
+        "en": '<p style="font-size:12px; color:gray;">*This tool is part of the master\'s thesis IMPLEMENTING THE HOSPITAL OCCURRENCE/INCIDENT ANALYSIS & RISK REGISTER (HOIA-RR TOOL) IN THAI HOSPITALS: A STUDY ON EFFECTIVE ADOPTION by Ms. Wilasinee Khuenkaew, master\'s student, School of Health Science, Mae Fah Luang University.</p>',
+    },
+
+    # ---------- RCA Helpdesk page ----------
+    "rca_title": {"th": "AI Assistant: ที่ปรึกษาเคสอุบัติการณ์", "en": "AI Assistant: Incident Case Consultation"},
+    "rca_info": {"th": "อธิบายรายละเอียดของอุบัติการณ์ที่เกิดขึ้น เพื่อให้ AI ช่วยให้คำปรึกษา",
+                 "en": "Describe the incident that occurred so the AI can provide consultation."},
+    "rca_input_label": {"th": "กรุณาอธิบายรายละเอียดอุบัติการณ์ที่นี่:",
+                        "en": "Please describe the incident details here:"},
+    "rca_placeholder": {"th": "เช่น ผู้ป่วยหญิงอายุ 65 ปี เป็นโรคเบาหวาน ได้รับยา losartan แต่เกิดผื่นขึ้นทั่วตัว...",
+                        "en": "e.g., A 65-year-old woman with diabetes received losartan and developed a generalized rash..."},
+    "rca_button": {"th": "ขอคำปรึกษาจาก AI", "en": "Get AI Consultation"},
+    "rca_spinner": {"th": "AI กำลังวิเคราะห์และให้คำปรึกษา...", "en": "AI is analyzing the incident..."},
+    "rca_empty": {"th": "กรุณากรอกรายละเอียดอุบัติการณ์ก่อน", "en": "Please enter the incident details first."},
+    "rca_result": {"th": "ผลการปรึกษาจาก AI:", "en": "AI Consultation Result:"},
+    "ai_config_error": {"th": "⚠️ เกิดข้อผิดพลาดในการตั้งค่า AI Assistant",
+                        "en": "⚠️ Error while configuring the AI Assistant"},
+    "ai_no_key": {"th": "⚠️ ไม่สามารถตั้งค่า AI Assistant ได้: ไม่พบ 'GEMINI_API_KEY' หรือ 'GOOGLE_API_KEY' ใน Environment Variables",
+                  "en": "⚠️ Cannot configure the AI Assistant: 'GEMINI_API_KEY' or 'GOOGLE_API_KEY' was not found in the environment variables"},
+    "ai_no_lib": {"th": "⚠️ ไม่พบไลบรารี google.generativeai", "en": "⚠️ The google.generativeai library is not installed"},
+}
+
 
 def _safe_get_default_csv_url() -> str:
     # 1) ลองอ่านจาก secrets ถ้ามีไฟล์
@@ -1633,6 +1794,9 @@ def display_executive_dashboard():
         f"""<div style="display: flex; align-items: center; margin-bottom: 1rem;"><img src="{LOGO_URL}" style="height: 32px; margin-right: 10px;"><h2 style="margin: 0; font-size: 1.7rem;"><span class="gradient-text">HOIA-RR Menu</span></h2></div>""",
         unsafe_allow_html=True)
 
+    # Language toggle (Thai / English)
+    st.sidebar.radio("ภาษา / Language", ["ไทย", "English"], horizontal=True, key="ui_lang_choice")
+
     # กำหนดรายการหน้าทั้งหมด
     app_functions_list = ["คู่มือการใช้งาน", "RCA Helpdesk (AI Assistant)", "จัดการข้อมูล (Admin)"]
     dashboard_pages_list = [
@@ -1650,7 +1814,7 @@ def display_executive_dashboard():
     st.sidebar.markdown("---")
     for option in app_functions_list:
         # สร้างปุ่มและเก็บสถานะการกดไว้ในตัวแปร
-        button_clicked = st.sidebar.button(option, key=f"btn_{option}",
+        button_clicked = st.sidebar.button(menu_label(option), key=f"btn_{option}",
                                          type="primary" if st.session_state.selected_analysis == option else "secondary",
                                          use_container_width=True)
         if button_clicked:
@@ -1660,10 +1824,10 @@ def display_executive_dashboard():
     
     # สร้างปุ่มสำหรับหน้าแดชบอร์ด
     st.sidebar.markdown("---")
-    st.sidebar.markdown("เลือกส่วนที่ต้องการแสดงผล:")
+    st.sidebar.markdown(t("select_section"))
     for option in dashboard_pages_list:
         # สร้างปุ่มและเก็บสถานะการกดไว้ในตัวแปร
-        button_clicked = st.sidebar.button(option, key=f"btn_{option}",
+        button_clicked = st.sidebar.button(menu_label(option), key=f"btn_{option}",
                                          type="primary" if st.session_state.selected_analysis == option else "secondary",
                                          use_container_width=True)
         if button_clicked:
@@ -1673,43 +1837,9 @@ def display_executive_dashboard():
 
     # --- ส่วนท้ายของ Sidebar ที่แสดงเสมอ ---
     st.sidebar.markdown("---")
-    st.sidebar.markdown(f"""
-            **กิตติกรรมประกาศ:** 
-            ขอขอบพระคุณ 
-            - Prof. Shin Ushiro 
-            - นพ.อนุวัฒน์ ศุภชุติกุล 
-            - นพ.ก้องเกียรติ เกษเพ็ชร์ 
-            - พญ.ปิยวรรณ ลิ้มปัญญาเลิศ 
-            - ภก.ปรมินทร์ วีระอนันตวัฒน์    
-            - ผศ.ดร.นิเวศน์ กุลวงค์ (อ.ที่ปรึกษา)
-
-            เป็นอย่างสูง สำหรับการริเริ่ม เติมเต็ม สนับสนุน และสร้างแรงบันดาลใจ อันเป็นรากฐานสำคัญในการพัฒนาเครื่องมือนี้
-
-            ขอบพระคุณผู้เชี่ยวชาญในการตรวจสอบเครื่องมือ
-            - ศ.นพ.สงวนสิน รัตนเลิศ
-            - ผศ.ดร.นพ. ปวีณ ตั้งจิตต์พิสุทธิ์
-            - ผศ.ดร.นพ. อานนท์ จำลองกุล
-            - พว.ศิริลักษณ์  โพธิกุล
-            - พว.วราภรณ์ ภัทรมงคลเขตต์
-            
-            และขอบพระคุณโรงพยาบาลที่เข้าร่วมการวิจัยทุกแห่งเป็นอย่างสูง สำหรับความอนุเคราะห์และเอื้อเฟื้อข้อมูลอันเป็นประโยชน์ยิ่งต่องานวิจัยฉบับนี้ ได้แก่:
-            - โรงพยาบาลบึงกาฬ จ.บึงกาฬ
-            - โรงพยาบาลแม่สาย จ.เชียงราย 
-            - โรงพยาบาลสวนผึ้ง จ.ราชบุรี
-            - โรงพยาบาลเจ้าคุณไพบูลย์ พนมทวน จ.กาญจนบุรี
-            - โรงพยาบาลชะอวด จ.นครศรีธรรมราช
-            - โรงพยาบาลอุบลรักษ์ ธนบุรี จ.อุบลราชธานี
-            - โรงพยาบาลเขาชะเมาเฉลิมพระเกียรติ ๘๐ พรรษา จ.ระยอง
-            - โรงพยาบาลสมเด็จพระยุพราชเชียงของ จ. เชียงราย             
-            - Kyushu University Hospital, Fukuoka, Japan (ศึกษาดูงาน)
-            - โรงพยาบาลกรุงเทพ จันทบุรี, จ.จันทบุรี (ศึกษาดูงาน)
-            - โรงพยาบาลศูนย์การแพทย์มหาวิทยาลัยแม่ฟ้าหลวง จ.เชียงราย (ต้นสังกัด)  
-
-            """)
+    st.sidebar.markdown(t("acknowledgements"))
     st.sidebar.markdown("---")
-    st.sidebar.markdown(
-        '<p style="font-size:12px; color:gray;">*เครื่องมือนี้เป็นส่วนหนึ่งของวิทยานิพนธ์ IMPLEMENTING THE  HOSPITAL OCCURRENCE/INCIDENT ANALYSIS & RISK REGISTER (HOIA-RR TOOL) IN THAI HOSPITALS: A STUDY ON EFFECTIVE ADOPTION โดย นางสาววิลาศินี  เขื่อนแก้ว นักศึกษาปริญญาโท สำนักวิชาวิทยาศาสตร์สุขภาพ มหาวิทยาลัยแม่ฟ้าหลวง</p>',
-        unsafe_allow_html=True)
+    st.sidebar.markdown(t("thesis_note"), unsafe_allow_html=True)
     
     # --- 2. การจัดการแสดงผลตามหน้าที่เลือก ---
     selected_analysis = st.session_state.selected_analysis
@@ -1723,42 +1853,44 @@ def display_executive_dashboard():
             display_user_guide()
 
         elif selected_analysis == "RCA Helpdesk (AI Assistant)":
-            st.markdown("<h4 style='color: #001f3f;'>AI Assistant: ที่ปรึกษาเคสอุบัติการณ์</h4>", unsafe_allow_html=True)
+            st.markdown(f"<h4 style='color: #001f3f;'>{t('rca_title')}</h4>", unsafe_allow_html=True)
             AI_IS_CONFIGURED = False
 
             if genai:
-                # 1. ดึง API Key จาก os.environ.get
-                api_key = os.environ.get("GOOGLE_API_KEY")
-                # 2. ตรวจสอบว่า Key มีค่าหรือไม่ (ไม่ใช่ค่าว่าง)
+                # Accept either key name (ai_assistant.py reads GEMINI_API_KEY)
+                api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
                 if api_key:
                     try:
-                        # 3. ถ้ามี Key, ให้นำไปใช้ตั้งค่า
                         genai.configure(api_key=api_key)
                         AI_IS_CONFIGURED = True
                     except Exception as e:
-                        # กรณีที่ Key อาจมีอยู่ แต่ไม่ถูกต้อง
-                        st.error(f"⚠️ เกิดข้อผิดพลาดในการตั้งค่า AI Assistant: {e}")
+                        st.error(f"{t('ai_config_error')}: {e}")
+                else:
+                    st.error(t("ai_no_key"))
             else:
-                    # 4. กรณีที่หา Key ไม่เจอใน Environment Variables
-                st.error("⚠️ ไม่สามารถตั้งค่า AI Assistant ได้: ไม่พบ 'GOOGLE_API_KEY' ใน Environment Variables")
+                st.error(t("ai_no_lib"))
 
             if not AI_IS_CONFIGURED:
                 st.stop()
-            st.info("อธิบายรายละเอียดของอุบัติการณ์ที่เกิดขึ้น เพื่อให้ AI ช่วยให้คำปรึกษา")
+            st.info(t("rca_info"))
             incident_description = st.text_area(
-                "กรุณาอธิบายรายละเอียดอุบัติการณ์ที่นี่:",
+                t("rca_input_label"),
                 height=200,
-                placeholder="เช่น ผู้ป่วยหญิงอายุ 65 ปี เป็นโรคเบาหวาน ได้รับยา losartan แต่เกิดผื่นขึ้นทั่วตัว...",
+                placeholder=t("rca_placeholder"),
                 key="rca_incident_input"
             )
-            if st.button("ขอคำปรึกษาจาก AI", type="primary", use_container_width=True):
-                log_button_click("ขอคำปรึกษาจาก AI") # <-- เพิ่มบรรทัดนี้
+            if st.button(t("rca_button"), type="primary", use_container_width=True):
+                log_button_click("ขอคำปรึกษาจาก AI")
                 if incident_description.strip():
-                    with st.spinner("AI กำลังวิเคราะห์และให้คำปรึกษา..."):
+                    # The result heading follows the language typed, like the AI's answer
+                    result_lang = detect_language(incident_description)
+                    with st.spinner(t("rca_spinner")):
                         consultation = get_consultation_response(incident_description)
-                        st.markdown("---")
-                        st.markdown("### ผลการปรึกษาจาก AI:")
-                        st.markdown(consultation)
+                    st.markdown("---")
+                    st.markdown(f"### {UI_TEXT['rca_result'][result_lang]}")
+                    st.markdown(consultation)
+                else:
+                    st.warning(t("rca_empty"))
 
         elif selected_analysis == "จัดการข้อมูล (Admin)":
             display_admin_page()
@@ -1800,12 +1932,13 @@ def display_executive_dashboard():
 
 
         # --- สร้าง Sidebar ส่วนที่ต้องใช้ข้อมูล ---
-        st.sidebar.header("Filter by Date")
+        st.sidebar.header(t("filter_header"))
         min_date_in_data = df['Occurrence Date'].min().date()
         max_date_in_data = df['Occurrence Date'].max().date()
         today = datetime.now().date()
-        filter_option = st.sidebar.selectbox("เลือกช่วงเวลา:",
-                                             ["ทั้งหมด", "ปีนี้", "ไตรมาสนี้", "เดือนนี้", "ปีที่แล้ว", "กำหนดเอง..."])
+        filter_option = st.sidebar.selectbox(t("filter_label"),
+                                             ["ทั้งหมด", "ปีนี้", "ไตรมาสนี้", "เดือนนี้", "ปีที่แล้ว", "กำหนดเอง..."],
+                                             format_func=lambda o: DATE_FILTER_LABELS[o][ui_lang()])
         start_date, end_date = min_date_in_data, max_date_in_data
         if filter_option == "ปีนี้":
             start_date = today.replace(month=1, day=1)
@@ -1823,7 +1956,7 @@ def display_executive_dashboard():
             end_date = datetime(last_year, 12, 31).date()
         elif filter_option == "กำหนดเอง...":
             start_date, end_date = st.sidebar.date_input(
-                "เลือกระหว่างวันที่:",
+                t("date_range_label"),
                 [min_date_in_data, max_date_in_data],
                 min_value=min_date_in_data,
                 max_value=max_date_in_data
@@ -1831,8 +1964,8 @@ def display_executive_dashboard():
         df_filtered = df[(df['Occurrence Date'].dt.date >= start_date) & (df['Occurrence Date'].dt.date <= end_date)].copy()
         df_filtered['Incident Type Name'] = df_filtered['Incident Type'].map(type_name).fillna(df_filtered['Incident Type'])
         if df_filtered.empty:
-            st.sidebar.warning("ไม่พบข้อมูลในช่วงเวลาที่ท่านเลือก")
-            st.warning("ไม่พบข้อมูลในช่วงเวลาที่ท่านเลือก กรุณาเลือกช่วงเวลาอื่น")
+            st.sidebar.warning(t("no_data_period_sidebar"))
+            st.warning(t("no_data_period_main"))
             return
         min_date_str = df_filtered['Occurrence Date'].min().strftime('%d/%m/%Y')
         max_date_str = df_filtered['Occurrence Date'].max().strftime('%d/%m/%Y')
@@ -1840,9 +1973,9 @@ def display_executive_dashboard():
         min_p = df_filtered['Occurrence Date'].min().to_period('M')
         total_month = (max_p.year - min_p.year) * 12 + (max_p.month - min_p.month) + 1
         total_month = max(1, total_month)
-        st.sidebar.markdown(f"**ช่วงข้อมูล:** {min_date_str} ถึง {max_date_str}")
-        st.sidebar.markdown(f"**จำนวนเดือน:** {total_month} เดือน")
-        st.sidebar.markdown(f"**จำนวนอุบัติการณ์:** {df_filtered.shape[0]:,} รายการ")
+        st.sidebar.markdown(f"**{t('data_range')}:** {min_date_str} {t('to')} {max_date_str}")
+        st.sidebar.markdown(f"**{t('n_months')}:** {total_month} {t('months_unit')}")
+        st.sidebar.markdown(f"**{t('n_incidents')}:** {df_filtered.shape[0]:,} {t('items_unit')}")
 
 
         # --- 2.3 คำนวณ Metrics สำหรับ Dashboard ---
