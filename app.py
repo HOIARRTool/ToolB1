@@ -82,7 +82,44 @@ DATE_FILTER_LABELS = {
     "กำหนดเอง...": {"th": "กำหนดเอง...", "en": "Custom..."},
 }
 
+# Display labels for internal (Thai) data column names
+COLUMN_LABELS = {
+    "Occurrence Date": {"th": "วันที่เกิด", "en": "Occurrence Date"},
+    "รหัส": {"th": "รหัส", "en": "Code"},
+    "ชื่ออุบัติการณ์ความเสี่ยง": {"th": "ชื่ออุบัติการณ์ความเสี่ยง", "en": "Incident Name"},
+    "Impact": {"th": "Impact", "en": "Impact"},
+    "Impact Level": {"th": "Impact Level", "en": "Impact Level"},
+    "รายละเอียดการเกิด_Anonymized": {"th": "รายละเอียดการเกิด (ปกปิดข้อมูล)", "en": "Incident Details (Anonymized)"},
+    "Resulting Actions": {"th": "Resulting Actions", "en": "Resulting Actions"},
+    "Incident": {"th": "Incident", "en": "Incident"},
+}
+
+
+def column_config_for(cols) -> dict:
+    """Streamlit column_config that shows column headers in the selected UI language."""
+    cfg = {}
+    for c in cols:
+        label = COLUMN_LABELS.get(c, {}).get(ui_lang(), c)
+        if c == "Occurrence Date":
+            cfg[c] = st.column_config.DatetimeColumn(label, format="DD/MM/YYYY")
+        else:
+            cfg[c] = st.column_config.Column(label)
+    return cfg
+
+
 UI_TEXT = {
+    # ---------- Risk Matrix page ----------
+    "rm_view_help": {"th": "ดูรายการ - {n} รายการ", "en": "View list - {n} records"},
+    "rm_expander": {"th": "รายการอุบัติการณ์: Impact Level {il}, Frequency Level {fl} - พบ {n} รายการ",
+                    "en": "Incident list: Impact Level {il}, Frequency Level {fl} - {n} records found"},
+    "rm_close": {"th": "ปิดรายการ", "en": "Close list"},
+    "rm_summary_title": {"th": "ตารางสรุปสีตามระดับความเสี่ยงสูงสุดของแต่ละอุบัติการณ์",
+                         "en": "Color Summary by the Highest Risk Level of Each Incident"},
+    "rm_summary_info": {"th": "สีและป้ายกำกับ (I: Impact, F: Frequency) มาจากช่องที่มีความเสี่ยงสูงสุดของอุบัติการณ์ประเภทนั้นๆ",
+                        "en": "Colors and labels (I: Impact, F: Frequency) come from the highest-risk cell of each incident type."},
+    "rm_rate": {"th": "อัตราการเกิด: {r:.2f} ครั้ง/เดือน", "en": "Incident rate: {r:.2f} per month"},
+    "rm_missing_cols": {"th": "ไม่พบคอลัมน์ 'Impact Level' หรือ 'Frequency Level' ที่จำเป็นสำหรับการสร้างตารางสรุปสี",
+                        "en": "The 'Impact Level' or 'Frequency Level' column required for the color summary was not found"},
     # ---------- Sidebar ----------
     "select_section": {"th": "เลือกส่วนที่ต้องการแสดงผล:", "en": "Select a section to display:"},
     "filter_header": {"th": "Filter by Date", "en": "Filter by Date"},
@@ -209,6 +246,61 @@ def _safe_get_default_csv_url() -> str:
 
 DEFAULT_CSV_URL = _safe_get_default_csv_url()
 
+# ==============================================================================
+# English CSV support: map English column headers back to the internal Thai names
+# so the same processing works for both the Thai and English (Validate_EN.csv) files
+# ==============================================================================
+EN_TO_TH_COLUMNS = {
+    "Incident Report ID": "รหัสรายงานอุบัติการณ์",
+    "Code: Incident Topic": "รหัส: เรื่องอุบัติการณ์",
+    "Sub-topic": "เรื่องย่อย",
+    "Severity": "ความรุนแรง",
+    "Reporting Department": "หน่วยงานที่บันทึกรายงาน",
+    "Location Type": "ชนิดสถานที่",
+    "Incident Location": "สถานที่เกิดเหตุ",
+    "Shift (Time)": "เวร (เวลา)",
+    "Detection Method": "วิธีการค้นพบ",
+    "Affected Party": "ผู้ที่ได้รับผลกระทบ",
+    "Sex": "เพศ",
+    "Age": "อายุ",
+    "Problem Summary": "สรุปประเด็นปัญหา",
+    "Keyword": "Keyword",
+    "Incident Details": "รายละเอียดการเกิด",
+    "Immediate Management": "การจัดการเบื้องต้น",
+    "Suggestions for Correction": "ข้อเสนอแนะเพื่อการแก้ไข",
+    "Main Group/Department": "กลุ่ม/หน่วยงานหลัก",
+    "Co-responsible Group/Department": "กลุ่ม/หน่วยงานร่วม",
+    "Correction Summary by Main Group/Department": "สรุปการแก้ไขของกลุ่ม/หน่วยงานหลัก",
+    "Joint Correction by Co-responsible Group/Department": "การร่วมแก้ไขของกลุ่ม/หน่วยงานร่วม",
+    "Correction by Risk Committee": "การแก้ไขของกรรมการความเสี่ยง",
+    "How the Problem Was Resolved": "มีการแก้ไขปัญหาอย่างไร",
+    "RCA / Contributing Factors": "การทำ RCA/Contributing Factor อะไร อย่างไร",
+    "System Improvements": "มีการปรับ/พัฒนาระบบ อะไร อย่างไร",
+    "Social Outcome": "ผลลัพธ์ทางสังคม",
+    "Status": "สถานะ",
+    "Occurrence Date": "วันที่เกิดอุบัติการณ์",
+    "Discovery Date": "วันที่ค้นพบ",
+    "Report Date": "วันที่บันทึกรายงาน",
+    "Confirmation Date": "วันที่ยืนยัน",
+    "Date Notified to Responsible Party": "วันที่แจ้งเหตุให้ผู้แก้ไขทราบ",
+    "Correction Start Date": "วันที่เริ่มดำเนินการแก้ไข",
+    "Date Main Group Completed Correction": "วันที่กลุ่ม/หน่วยงานหลัก login แก้ไขเสร็จ",
+    "Date RM Closed Case": "วันที่ RM ปิดเคส",
+    "Correction End Date": "วันที่สิ้นสุดการแก้ไขปัญหา",
+}
+
+
+def normalize_incident_columns(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    df.columns = [str(c).strip() for c in df.columns]
+    return df.rename(columns={k: v for k, v in EN_TO_TH_COLUMNS.items() if k in df.columns})
+
+
+def is_pending_correction(status) -> bool:
+    s = str(status)
+    return ("รอแก้ไข" in s) or ("pending correction" in s.lower())
+
+
 @st.cache_data(ttl=600, max_entries=1, show_spinner=False)
 def load_csv_from_url_fallback(url: str) -> pd.DataFrame:
     """
@@ -229,6 +321,7 @@ def process_incident_dataframe(df_raw: pd.DataFrame) -> pd.DataFrame:
 
     if df_raw.empty:
         return pd.DataFrame()
+    df_raw = normalize_incident_columns(df_raw)
 
     df = df_raw.copy()
     df.columns = [c.strip() for c in df.columns]
@@ -253,7 +346,7 @@ def process_incident_dataframe(df_raw: pd.DataFrame) -> pd.DataFrame:
     df['รหัส'] = df['Incident'].astype(str).str.slice(0, 6).str.strip()
 
     if 'สถานะ' in df.columns:
-        df['Resulting Actions'] = df['สถานะ'].apply(lambda x: 'None' if 'รอแก้ไข' in str(x) else str(x))
+        df['Resulting Actions'] = df['สถานะ'].apply(lambda x: 'None' if is_pending_correction(x) else str(x))
     else:
         df['Resulting Actions'] = 'N/A'
 
@@ -1537,6 +1630,7 @@ def process_incident_dataframe(df_raw: pd.DataFrame) -> pd.DataFrame:
     """
     if df_raw.empty:
         return pd.DataFrame()
+    df_raw = normalize_incident_columns(df_raw)
 
     # ---------------- ตรวจคอลัมน์จำเป็น ----------------
     required_source_cols = ["รหัส: เรื่องอุบัติการณ์", "วันที่เกิดอุบัติการณ์", "ความรุนแรง"]
@@ -1570,7 +1664,7 @@ def process_incident_dataframe(df_raw: pd.DataFrame) -> pd.DataFrame:
 
     # Resulting Actions
     if 'สถานะ' in df.columns:
-        df['Resulting Actions'] = df['สถานะ'].apply(lambda x: 'None' if 'รอแก้ไข' in str(x) else str(x))
+        df['Resulting Actions'] = df['สถานะ'].apply(lambda x: 'None' if is_pending_correction(x) else str(x))
     else:
         df['Resulting Actions'] = 'N/A'
 
@@ -2301,7 +2395,7 @@ def display_executive_dashboard():
                         unsafe_allow_html=True)
                     if count > 0:
                         button_key = f"view_risk_{il_key}_{fl_key}"
-                        if st.button("👁️", key=button_key, help=f"ดูรายการ - {count} รายการ", use_container_width=True):
+                        if st.button("👁️", key=button_key, help=t("rm_view_help").format(n=count), use_container_width=True):
                             st.session_state.clicked_risk_impact = il_key
                             st.session_state.clicked_risk_freq = fl_key
                             st.session_state.show_incident_table = True
@@ -2315,18 +2409,19 @@ def display_executive_dashboard():
 
             df_incidents_in_cell = df_filtered[(df_filtered['Impact Level'].astype(str) == il_selected) & (
                     df_filtered['Frequency Level'].astype(str) == fl_selected)].copy()
-            expander_title = f"รายการอุบัติการณ์: Impact Level {il_selected}, Frequency Level {fl_selected} - พบ {len(df_incidents_in_cell)} รายการ"
+            expander_title = t("rm_expander").format(il=il_selected, fl=fl_selected, n=len(df_incidents_in_cell))
             with st.expander(expander_title, expanded=True):
-                st.dataframe(df_incidents_in_cell[display_cols_common], use_container_width=True, hide_index=True)
-                if st.button("ปิดรายการ", key="clear_risk_selection_button"):
+                st.dataframe(df_incidents_in_cell[display_cols_common], use_container_width=True, hide_index=True,
+                             column_config=column_config_for(display_cols_common))
+                if st.button(t("rm_close"), key="clear_risk_selection_button"):
                     st.session_state.show_incident_table = False
                     st.session_state.clicked_risk_impact = None
                     st.session_state.clicked_risk_freq = None
                     st.rerun()
 
         st.write("---")
-        st.subheader("ตารางสรุปสีตามระดับความเสี่ยงสูงสุดของแต่ละอุบัติการณ์")
-        st.info("สีและป้ายกำกับ (I: Impact, F: Frequency) มาจากช่องที่มีความเสี่ยงสูงสุดของอุบัติการณ์ประเภทนั้นๆ")
+        st.subheader(t("rm_summary_title"))
+        st.info(t("rm_summary_info"))
 
         if 'Impact Level' in df_filtered.columns and 'Frequency Level' in df_filtered.columns:
             incident_risk_summary = df_filtered.groupby(['รหัส', 'ชื่ออุบัติการณ์ความเสี่ยง']).agg(
@@ -2355,9 +2450,9 @@ def display_executive_dashboard():
                         unsafe_allow_html=True)
                 with col2:
                     st.markdown(
-                        f"**{row['รหัส']} | {row['ชื่ออุบัติการณ์ความเสี่ยง']}** (อัตราการเกิด: {row.get('total_occurrences', 0):.2f} ครั้ง/เดือน)")
+                        f"**{row['รหัส']} | {row['ชื่ออุบัติการณ์ความเสี่ยง']}** ({t('rm_rate').format(r=row.get('total_occurrences', 0))})")
         else:
-            st.warning("ไม่พบคอลัมน์ 'Impact Level' หรือ 'Frequency Level' ที่จำเป็นสำหรับการสร้างตารางสรุปสี")
+            st.warning(t("rm_missing_cols"))
             
     elif selected_analysis == "Sentinel Events & Top 10":
         st.markdown("<h4 style='color: #001f3f;'>รายการ Sentinel Events ที่ตรวจพบ</h4>", unsafe_allow_html=True)
