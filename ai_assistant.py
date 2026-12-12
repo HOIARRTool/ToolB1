@@ -1538,6 +1538,11 @@ def build_master_prompt(incident_description: str, lang: str) -> str:
     '''
 
     **INSTRUCTIONS:**
+    **OUTPUT FORMAT - MANDATORY:**
+    - Respond as a human-readable Markdown report ONLY.
+    - Do NOT output JSON, dictionaries, key-value structures, or code blocks (no ``` fences).
+    - Use Markdown headings (###), bold text and bullet points exactly as in the template below.
+
     Analyze the incident description and respond strictly using the following Markdown section headings:
     {OUTPUT_TEMPLATE[lang]}
 
@@ -1586,4 +1591,70 @@ def get_consultation_response(incident_description: str, language: str | None = 
         return msg("no_library", lang)
 
     master_prompt = build_master_prompt(incident_description, lang)
-    return get_gemini_fallback_response(master_prompt, lang)
+    response = get_gemini_fallback_response(master_prompt, lang)
+
+    # Safety net: if the model still returned JSON, retry once with a stronger reminder,
+    # then convert any remaining JSON into Markdown so the user always sees a readable report.
+    if _looks_like_json(response):
+        retry_prompt = master_prompt + (
+            "\n\nIMPORTANT: Your previous answer was JSON. Rewrite the full report as a Markdown "
+            "report with headings and bullet points. Do NOT use JSON or code blocks."
+        )
+        response = get_gemini_fallback_response(retry_prompt, lang)
+        if _looks_like_json(response):
+            response = _json_to_markdown(response)
+
+    return response
+
+
+# ==============================================================================
+# OUTPUT FORMAT SAFETY NET (JSON -> Markdown)
+# ==============================================================================
+def _strip_code_fence(text: str) -> str:
+    text = (text or "").strip()
+    match = re.match(r"^```[a-zA-Z]*\s*\n(.*)\n```\s*$", text, re.DOTALL)
+    return match.group(1).strip() if match else text
+
+
+def _looks_like_json(text: str) -> bool:
+    body = _strip_code_fence(text)
+    return body.startswith("{") or body.startswith("[")
+
+
+def _json_to_markdown(text: str) -> str:
+    import json
+
+    body = _strip_code_fence(text)
+    try:
+        data = json.loads(body)
+    except (ValueError, TypeError):
+        return text  # not valid JSON: show as-is rather than lose content
+
+    lines = []
+
+    def walk(node, depth):
+        indent = "  " * max(depth - 2, 0)
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if depth == 0:
+                    lines.append(f"### {key}")
+                elif depth == 1:
+                    lines.append(f"**{key}**")
+                else:
+                    lines.append(f"{indent}- **{key}**")
+                if isinstance(value, (dict, list)):
+                    walk(value, depth + 1)
+                else:
+                    lines.append(f"{indent}  {value}" if depth >= 2 else f"{value}")
+                lines.append("")
+        elif isinstance(node, list):
+            for item in node:
+                if isinstance(item, (dict, list)):
+                    walk(item, depth + 1)
+                else:
+                    lines.append(f"{indent}- {item}")
+        else:
+            lines.append(f"{indent}{node}")
+
+    walk(data, 0)
+    return "\n".join(lines).strip()
