@@ -269,21 +269,24 @@ UI_TEXT = {
         "en": """
             **Acknowledgements:**
             Our deepest gratitude to
-            - Prof. Shin Ushiro
-            - นพ.อนุวัฒน์ ศุภชุติกุล
-            - นพ.ก้องเกียรติ เกษเพ็ชร์
-            - พญ.ปิยวรรณ ลิ้มปัญญาเลิศ
-            - ภก.ปรมินทร์ วีระอนันตวัฒน์
-            - ผศ.ดร.นิเวศน์ กุลวงค์ (Thesis advisor)
-
+            - Prof. Shin Ushiro, M.D.
+            - Anuwat Supachutikul, M.D.
+            - Kongkiat Kespechara, M.D.
+            - Piyawan Limpanyalert, M.D.
+            - Poramin Veraanuntavat, RPh
+            - Asst. Prof. Niwed Kullawong, Ph.D. (Thesis advisor)
             for initiating, complementing, supporting and inspiring the work that laid the foundation for this tool.
 
             We thank the experts who validated the tool:
-            - ศ.นพ.สงวนสิน รัตนเลิศ
-            - ผศ.ดร.นพ. ปวีณ ตั้งจิตต์พิสุทธิ์
-            - ผศ.ดร.นพ. อานนท์ จำลองกุล
-            - พว.ศิริลักษณ์  โพธิกุล
-            - พว.วราภรณ์ ภัทรมงคลเขตต์
+            - Prof. Sanguansin Ratanalert, M.D.
+            - Asst. Prof. Paween Tangchitphisut, M.D., Ph.D.
+            - Asst. Prof. Arnon Jamlongkul, M.D., Ph.D.
+            - Sirilak Phothikul, RN
+            - Waraporn Pattaramungkhunkat, RN
+            - Punrit Thongma-eng, D.D.S.
+            - Prathana Polhan, RPh
+            - Thamonwan Yodkolkij, Ph.D.
+            - Vutipong Usavapetchakul, M.D.
 
             We are also deeply grateful to all participating hospitals for their kind cooperation and for generously sharing data that were invaluable to this research:
             - Bueng Kan Hospital, Bueng Kan
@@ -294,6 +297,7 @@ UI_TEXT = {
             - Ubonrak Thonburi Hospital, Ubon Ratchathani
             - Khao Chamao Chalermprakiat 80 Phansa Hospital, Rayong
             - Somdet Phra Yuppharat Chiang Khong Hospital, Chiang Rai
+            - Somdej Phra Yanasangwon Hospital, Chiang Rai
             - Kyushu University Hospital, Fukuoka, Japan (study visit)
             - Bangkok Hospital Chanthaburi, Chanthaburi (study visit)
             - Mae Fah Luang University Medical Center Hospital, Chiang Rai (home institution)
