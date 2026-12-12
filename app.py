@@ -108,6 +108,38 @@ def column_config_for(cols) -> dict:
 
 
 UI_TEXT = {
+    # ---------- Data source captions (all dashboard pages) ----------
+    "src_parquet": {"th": "แหล่งข้อมูล: พาร์เก็ตที่บันทึกไว้ • {n:,} แถว", "en": "Data source: saved parquet • {n:,} rows"},
+    "src_github": {"th": "แหล่งข้อมูล: GitHub RAW (auto-fallback) • {n:,} แถว", "en": "Data source: GitHub RAW (auto-fallback) • {n:,} rows"},
+    "src_none_try_github": {"th": "ยังไม่มีข้อมูลที่บันทึกไว้ จะพยายามโหลดจาก GitHub (Validate.csv)",
+                            "en": "No saved data yet; trying to load from GitHub (Validate.csv)"},
+    "src_github_fail": {"th": "โหลดจาก GitHub ไม่สำเร็จ กรุณาไปหน้า Admin เพื่ออัปโหลด/กดดึงจาก GitHub",
+                        "en": "Could not load from GitHub. Please go to the Admin page to upload or fetch from GitHub"},
+    "src_process_fail": {"th": "ประมวลผลไฟล์จาก GitHub ไม่สำเร็จ", "en": "Could not process the file from GitHub"},
+    "src_load_fail": {"th": "โหลดข้อมูลไม่สำเร็จ", "en": "Could not load data"},
+
+    # ---------- Risk Register Assistant page ----------
+    "rr_title": {"th": "สำหรับ Risk Owner (Risk Register Assistant)", "en": "For Risk Owners (Risk Register Assistant)"},
+    "rr_info": {"th": "ป้อน 'รหัส' หรือ 'ชื่ออุบัติการณ์' เพื่อดูสรุปข้อมูลและมาตรการที่เกี่ยวข้อง",
+                "en": "Enter an incident 'code' or 'name' to see a data summary and related measures"},
+    "rr_input": {"th": "ระบุรหัส หรือ คำค้นหาในชื่ออุบัติการณ์:", "en": "Enter a code or a keyword in the incident name:"},
+    "rr_placeholder": {"th": "เช่น CPM201 หรือ Medication error", "en": "e.g., CPM201 or Medication error"},
+    "rr_button": {"th": "ค้นหาข้อมูล", "en": "Search"},
+    "rr_empty": {"th": "กรุณาป้อนรหัสหรือชื่ออุบัติการณ์ที่ต้องการค้นหา", "en": "Please enter an incident code or name to search"},
+    "rr_spinner": {"th": "กำลังค้นหาข้อมูล...", "en": "Searching..."},
+    "rr_summary_for": {"th": "สรุปข้อมูลสำหรับ", "en": "Summary for"},
+    "rr_occurrences": {"th": "จำนวนครั้งที่เกิด", "en": "Number of occurrences"},
+    "rr_times": {"th": "{n} ครั้ง", "en": "{n} times"},
+    "rr_max_impact": {"th": "Impact Level สูงสุด", "en": "Highest Impact Level"},
+    "rr_review_result": {"th": "Review Result: พบอุบัติการณ์ทั้งหมด {n} ครั้ง ได้แก่:",
+                         "en": "Review Result: {n} incidents found in total:"},
+    "rr_no_details": {"th": "ไม่มีรายละเอียด", "en": "No details"},
+    "rr_event_date": {"th": "วันที่เกิดเหตุ", "en": "Occurrence date"},
+    "rr_severity": {"th": "ความรุนแรง", "en": "Severity"},
+    "rr_level": {"th": "ระดับ", "en": "level"},
+    "rr_prevention": {"th": "Risk  Transfer & Prevention (มาตรการป้องกัน/ถ่ายโอนความเสี่ยง):",
+                      "en": "Risk Transfer & Prevention:"},
+    "rr_monitor": {"th": "Risk Monitor (การติดตาม):", "en": "Risk Monitor:"},
     # ---------- Risk Matrix page ----------
     "rm_view_help": {"th": "ดูรายการ - {n} รายการ", "en": "View list - {n} records"},
     "rm_expander": {"th": "รายการอุบัติการณ์: Impact Level {il}, Frequency Level {fl} - พบ {n} รายการ",
@@ -1493,6 +1525,7 @@ psg9_r_codes_for_counting = set()
 RISK_MITIGATION_FILE = "risk_mitigations.xlsx"
 sentinel_composite_keys = set()
 df2 = pd.DataFrame()
+df_mitigation = pd.DataFrame()
 try:
     if Path(PSG9_FILE_PATH).is_file():
         PSG9code_df_master = pd.read_excel(PSG9_FILE_PATH)
@@ -1999,27 +2032,27 @@ def display_executive_dashboard():
             if df.empty:
                 raise FileNotFoundError
     
-            st.caption(f"แหล่งข้อมูล: พาร์เก็ตที่บันทึกไว้ • {len(df):,} แถว")
+            st.caption(t("src_parquet").format(n=len(df)))
     
         except FileNotFoundError:
-            st.warning("ยังไม่มีข้อมูลที่บันทึกไว้ จะพยายามโหลดจาก GitHub (Validate.csv)")
+            st.warning(t("src_none_try_github"))
     
             df_raw = load_csv_from_url_fallback(DEFAULT_CSV_URL)
             if df_raw.empty:
-                st.error("โหลดจาก GitHub ไม่สำเร็จ กรุณาไปหน้า Admin เพื่ออัปโหลด/กดดึงจาก GitHub")
+                st.error(t("src_github_fail"))
                 return
     
             df = process_incident_dataframe(df_raw)
             if df.empty:
-                st.error("ประมวลผลไฟล์จาก GitHub ไม่สำเร็จ")
+                st.error(t("src_process_fail"))
                 return
     
             # บันทึกไว้เพื่อใช้ครั้งถัดไป
             save_processed(df, note="(auto-fallback)")
-            st.caption(f"แหล่งข้อมูล: GitHub RAW (auto-fallback) • {len(df):,} แถว")
+            st.caption(t("src_github").format(n=len(df)))
     
         except Exception as e:
-            st.error(f"โหลดข้อมูลไม่สำเร็จ: {e}")
+            st.error(f"{t('src_load_fail')}: {e}")
             return
     
         # ========= (ส่วนฟิลเตอร์/แดชบอร์ดเดิม) =========
@@ -3277,27 +3310,28 @@ def display_executive_dashboard():
                         - **p(ถี่↑)** และ **p(รุนแรง↑)**: ค่า p-value ยิ่งน้อย (เช่น < 0.05) ยิ่งหมายความว่าแนวโน้มที่เพิ่มขึ้นนั้นมีนัยสำคัญทางสถิติ
                         """)
     elif selected_analysis == "Risk Register Assistant":
-        st.markdown("<h4 style='color: #001f3f;'>สำหรับ Risk Owner (Risk Register Assistant)</h4>",
+        st.markdown(f"<h4 style='color: #001f3f;'>{t('rr_title')}</h4>",
                     unsafe_allow_html=True)
-        st.info("ป้อน 'รหัส' หรือ 'ชื่ออุบัติการณ์' เพื่อดูสรุปข้อมูลและมาตรการที่เกี่ยวข้อง")
+        st.info(t("rr_info"))
 
         # --- ส่วนรับ Input จากผู้ใช้ ---
         query = st.text_input(
-            "ระบุรหัส หรือ คำค้นหาในชื่ออุบัติการณ์:",
-            placeholder="เช่น CPM201 หรือ Medication error",
+            t("rr_input"),
+            placeholder=t("rr_placeholder"),
             key="risk_register_query"
         )
 
-        if st.button("ค้นหาข้อมูล", type="primary", use_container_width=True):
+        if st.button(t("rr_button"), type="primary", use_container_width=True):
             log_button_click("ค้นหาข้อมูล Risk Register") # <-- เพิ่มบรรทัดนี้ (ตั้งชื่อให้ชัดเจนขึ้น)
             if not query.strip():
-                st.warning("กรุณาป้อนรหัสหรือชื่ออุบัติการณ์ที่ต้องการค้นหา")
+                st.warning(t("rr_empty"))
             else:
-                with st.spinner("กำลังค้นหาข้อมูล..."):
+                with st.spinner(t("rr_spinner")):
                     result = get_risk_register_consultation(
                         query=query,
                         df=df_filtered,
-                        risk_mitigation_df=df_mitigation
+                        risk_mitigation_df=df_mitigation,
+                        lang=ui_lang()
                     )
 
                 st.markdown("---")
@@ -3307,11 +3341,11 @@ def display_executive_dashboard():
                 else:
                     # แสดงผลสรุปข้อมูล
                     st.subheader("Result review")
-                    st.markdown(f"สรุปข้อมูลสำหรับ: {result['incident_code']} - {result['incident_name']}")
+                    st.markdown(f"{t('rr_summary_for')}: {result['incident_code']} - {result['incident_name']}")
 
                     c1, c2, c3, c4 = st.columns(4)
-                    c1.metric("จำนวนครั้งที่เกิด", f"{result['total_occurrences']} ครั้ง")
-                    c2.metric("Impact Level สูงสุด", result['max_impact_level'])
+                    c1.metric(t("rr_occurrences"), t("rr_times").format(n=result['total_occurrences']))
+                    c2.metric(t("rr_max_impact"), result['max_impact_level'])
                     c3.metric("Frequency Level", result['frequency_level'])
 
                     # <<< 💡 นี่คือส่วนที่แก้ไขทั้งหมด 💡 >>>
@@ -3360,7 +3394,7 @@ def display_executive_dashboard():
                     st.markdown("---")
                     # <<< 💡 ส่วนที่เอากลับมา 💡 >>>
                     st.markdown(
-                        f"##### Review Result: พบอุบัติการณ์ทั้งหมด {result['total_occurrences']} ครั้ง ได้แก่:")
+                        f"##### {t('rr_review_result').format(n=result['total_occurrences'])}")
 
                     # ดึง DataFrame ที่มีรายละเอียดกลับมาจาก result
                     incident_details_df = result['incident_df'].sort_values(by='Occurrence Date', ascending=False)
@@ -3370,13 +3404,13 @@ def display_executive_dashboard():
                         event_date = row['Occurrence Date'].strftime('%d %B %Y, %H:%M')
                         impact = row['Impact']
                         impact_level = row['Impact Level']
-                        details = row.get('รายละเอียดการเกิด_Anonymized', 'ไม่มีรายละเอียด')  # .get() เพื่อความปลอดภัย
+                        details = row.get('รายละเอียดการเกิด_Anonymized', t("rr_no_details"))  # .get() เพื่อความปลอดภัย
 
                         st.markdown(f"""
                         <div style="border-left: 4px solid #e0e0e0; padding-left: 15px; margin-bottom: 15px;">
                             <p style="margin-bottom: 2px;">
-                                <strong>วันที่เกิดเหตุ:</strong> {event_date}<br>
-                                <strong>ความรุนแรง:</strong> {impact} (ระดับ {impact_level})
+                                <strong>{t('rr_event_date')}:</strong> {event_date}<br>
+                                <strong>{t('rr_severity')}:</strong> {impact} ({t('rr_level')} {impact_level})
                             </p>
                             <p style="margin-bottom: 0; color: #333;"><em>{details}</em></p>
                         </div>
@@ -3386,9 +3420,9 @@ def display_executive_dashboard():
 
                     # แสดงมาตรการที่มีอยู่แล้วโดยตรง
 
-                    st.markdown("**Risk  Transfer & Prevention (มาตรการป้องกัน/ถ่ายโอนความเสี่ยง):**")
+                    st.markdown(f"**{t('rr_prevention')}**")
                     st.info(result['existing_prevention'])
-                    st.markdown("**Risk Monitor (การติดตาม):**")
+                    st.markdown(f"**{t('rr_monitor')}**")
                     st.info(result['existing_monitor'])
                     
     elif selected_analysis == "บทสรุปสำหรับผู้บริหาร":
