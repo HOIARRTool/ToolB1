@@ -1869,14 +1869,26 @@ def process_incident_dataframe(df_raw: pd.DataFrame) -> pd.DataFrame:
 
     # ---------------- Anonymize ----------------
     try:
-        ner_model = load_ner_model()
-    
-        df = anonymize_column(
-            df,
-            text_col="รายละเอียดการเกิด",
-            ner_model=ner_model,
-            out_col="รายละเอียดการเกิด_Anonymized"
-        )
+        # The Thai NER model is slow and memory-heavy on Render. For English files
+        # (e.g. Validate_EN.csv, where patient names are already masked as [NAME])
+        # it is skipped; HN numbers are still redacted by regex and redact_hn_dataframe below.
+        texts = df["รายละเอียดการเกิด"].astype(str) if "รายละเอียดการเกิด" in df.columns else pd.Series([], dtype=str)
+        n_thai = int(texts.str.count(r"[\u0E00-\u0E7F]").sum())
+        n_latin = int(texts.str.count(r"[A-Za-z]").sum())
+        is_english_text = (n_thai + n_latin) > 0 and n_thai / (n_thai + n_latin) < 0.2
+
+        if is_english_text:
+            df["รายละเอียดการเกิด_Anonymized"] = texts.apply(
+                lambda x: re.sub(r'HN\s*[:.\-#]?\s*\d+', '[HN_REDACTED]', x, flags=re.IGNORECASE)
+            )
+        else:
+            ner_model = load_ner_model()
+            df = anonymize_column(
+                df,
+                text_col="รายละเอียดการเกิด",
+                ner_model=ner_model,
+                out_col="รายละเอียดการเกิด_Anonymized"
+            )
     
         # Defense-in-depth:
         # ปิด HN ที่อาจอยู่ใน text column อื่นด้วย
