@@ -1415,6 +1415,9 @@ LANGUAGE_RULES = {
       then the original Thai title in parentheses for traceability.
       Example: CPM205 Medication error: Administration (เกิดข้อผิดพลาด/อุบัติการณ์ในขั้นตอนการให้ยา)
     - Translate severity-level definitions, rationales, processes to review and HA standard descriptions into English.
+    - The Thai severity labels in parentheses (e.g. "เกิดกับใคร", "ต้องรักษา") are Thai mnemonics. Do NOT translate
+      them literally. Write the level letter, then a plain English meaning, then the Thai label in parentheses.
+      Example: "Level E: Temporary harm requiring treatment (ต้องรักษา)"
     - Closing reminder sentence (in English): "Please use this information together with professional judgment and
       expert experience when making the final decision."
     """,
@@ -1500,6 +1503,30 @@ def build_master_prompt(incident_description: str, lang: str) -> str:
     Clinical risk codes (codes starting with "C") and general personnel/people risk codes starting with "GP" use
     levels A-I. General organizational risk codes starting with "GO" use levels 1-5.
 
+    **SEVERITY ASSIGNMENT RULES (A-I) - MANDATORY:**
+    - Rate severity by the actual IMPACT on the patient/staff, NOT by whether a process error occurred.
+      Adverse drug reactions, complications and other adverse events WITHOUT a process error are still
+      rated on the same A-I scale. The word "ความผิดพลาด" in the level definitions also covers such events.
+    - Use the following impact criteria:
+      * A: an event with the potential to cause harm, detected before it reached anyone.
+      * B: an event occurred but did NOT reach the patient/staff.
+      * C: reached the patient/staff, with NO harm and NO additional monitoring or treatment needed.
+      * D: reached the patient/staff; extra monitoring was needed to confirm no harm, and no harm occurred
+        and no treatment was given.
+      * E: TEMPORARY HARM that required treatment or intervention (e.g., a symptom such as rash, itching,
+        hypotension, bleeding that needed a drug or procedure to treat it).
+      * F: temporary harm requiring hospital admission or a longer stay than planned.
+      * G: permanent harm/disability.
+      * H: life-sustaining intervention required (e.g., CPR, intubation, unplanned ICU transfer).
+      * I: death.
+    - If ANY sign/symptom of harm occurred AND any treatment was given for it, the level is AT LEAST E.
+      Do NOT assign C or D in that situation.
+    - The severity level MUST be consistent with the incident code(s) selected in section 2.
+      If a code is defined for a minimum level (e.g., CPM105 requires level E or higher), the assigned level
+      must meet that minimum; otherwise reconsider the code or the level and explain the choice.
+    - Before finalizing section 3, explicitly check: (1) Did harm occur? (2) Was treatment/intervention given?
+      (3) Was admission prolonged? (4) Is the level consistent with the section 2 code(s)?
+
     {LANGUAGE_RULES[lang]}
 
     **KNOWLEDGE BASE (in Thai, official source - quote codes verbatim):**
@@ -1522,7 +1549,8 @@ def build_master_prompt(incident_description: str, lang: str) -> str:
       State the code and its title, and explain the rationale by referring back to the specific parts of section 1
       that match the code.
     - Section 3: Select the most appropriate severity level from the knowledge base (A-I or 1-5 according to the
-      severity scale rule) with supporting rationale.
+      severity scale rule) with supporting rationale, following the SEVERITY ASSIGNMENT RULES above.
+      State briefly whether harm occurred, whether treatment was given, and confirm consistency with section 2.
     - Section 4: Select 1-3 contributing factors from the knowledge base and for each give:
       (1) **Factor:** code and name; (2) **Evidence from the event:** quote or point to the specific part of the
       user's description that supports this factor; (3) **Explanation:** briefly how this factor contributed.
