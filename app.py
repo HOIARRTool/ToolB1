@@ -1276,6 +1276,14 @@ def prioritize_incidents_nb_logit_v2(_df: pd.DataFrame,
                 t_future = np.arange(n_months, n_months + horizon, dtype=float)
                 eta_future = nb_beta0 + nb_beta1 * t_future
                 mu_future = np.exp(eta_future)
+
+                # ===== จำกัดค่าพยากรณ์ (Forecast constraints) =====
+                # 1) ถ้าแนวโน้มไม่มีนัยสำคัญ (p >= 0.05) ไม่ลากเส้นแนวโน้มต่อ
+                #    ให้ใช้ค่าเฉลี่ยรายเดือนที่เกิดจริงแทน
+                if not (pd.notna(nb_p) and nb_p < 0.05):
+                    mu_future = np.full(horizon, y.mean(), dtype=float)
+                # 2) ค่าพยากรณ์รายเดือนต้องไม่เกินจำนวนสูงสุดต่อเดือนที่เคยเกิดจริง
+                mu_future = np.minimum(mu_future, y.max())
             except Exception:
                 pass
 
@@ -1338,13 +1346,13 @@ def prioritize_incidents_nb_logit_v2(_df: pd.DataFrame,
 
     # ---------- ช่วยฟังก์ชัน: รับอาเรย์/Series เท่านั้น (ไม่รองรับสเกลาร์) ----------
     def _safe_log_pos_arr(x):
-        arr = np.asarray(x, dtype=float)
+        arr = np.array(x, dtype=float)  # copy: avoids read-only arrays in newer pandas
         arr[~np.isfinite(arr)] = 1.0
         arr = np.clip(arr, 1e-12, None)
         return np.log(arr)
 
     def _norm01_pos_arr(x):
-        arr = np.asarray(x, dtype=float)
+        arr = np.array(x, dtype=float)  # copy: avoids read-only arrays in newer pandas
         arr[~np.isfinite(arr)] = 0.0
         arr = np.clip(arr, 0, None)
         rng = arr.max() - arr.min()
@@ -3384,14 +3392,25 @@ def display_executive_dashboard():
                         (show['Severity_p_value'].notna() & (show['Severity_p_value'] < 0.05))
                         ]
 
+                # คอลัมน์ที่แสดง (เรียง Priority ไว้ต้นตาราง)
+                # ซ่อน: Months_Observed (เท่ากันทุกแถว), NB_alpha_hat (ค่าทางเทคนิค),
+                #       Freq_Rising / Sev_Rising (ซ้ำกับ p-value) — ยังใช้คำนวณ/กรองได้ตามเดิม
+                ew_display_cols = [
+                    'รหัส', 'ชื่ออุบัติการณ์ความเสี่ยง', 'Priority_Score',
+                    'Expected_All_nextH', 'Expected_Severe_nextH',
+                    'Freq_Factor_per_month', 'Freq_p_value',
+                    'Severe_OR_per_month', 'Severity_p_value',
+                    'Total_Occurrences',
+                ]
                 st.dataframe(
-                    show.head(topn),
+                    show.head(topn)[[c for c in ew_display_cols if c in show.columns]],
                     use_container_width=True, hide_index=True,
                     column_config={
                         'รหัส': st.column_config.Column("รหัส"),
-                        'ชื่ออุบัติการณ์ความเสี่ยง': st.column_config.Column("ชื่ออุบัติการณ์", width="large"),
-                        'Months_Observed': st.column_config.NumberColumn("เดือนที่วิเคราะห์", format="%d"),
+                        'ชื่ออุบัติการณ์ความเสี่ยง': st.column_config.Column("ชื่ออุบัติการณ์", width="medium"),
                         'Total_Occurrences': st.column_config.NumberColumn("ครั้งสะสม", format="%d"),
+                        'Expected_All_nextH': st.column_config.NumberColumn(f"คาดการณ์ทั้งหมด (H={horizon})",
+                                                                            format="%.1f"),
                         'Expected_Severe_nextH': st.column_config.NumberColumn(f"คาดการณ์ 'รุนแรง' (H={horizon})",
                                                                                format="%.1f"),
                         'Freq_Factor_per_month': st.column_config.NumberColumn("เท่าความถี่/เดือน", format="%.2f"),
@@ -3406,7 +3425,8 @@ def display_executive_dashboard():
 
                 with st.expander("เกณฑ์ที่ใช้จัดอันดับ (อธิบายย่อ)"):
                     st.markdown(f"""
-                        - **คาดการณ์ 'รุนแรง' (H={horizon})**: คาดการณ์จำนวนเหตุการณ์รุนแรง (ระดับ 3–5) ที่จะเกิดขึ้นในอีก {horizon} เดือนข้างหน้า
+                        - **คาดการณ์ทั้งหมด / คาดการณ์ 'รุนแรง' (H={horizon})**: คาดการณ์จำนวนเหตุการณ์ทั้งหมด และเหตุการณ์รุนแรง (ระดับ 3–5) ที่จะเกิดขึ้นในอีก {horizon} เดือนข้างหน้า
+                        - **การจำกัดค่าพยากรณ์**: ใช้เส้นแนวโน้มเฉพาะเมื่อแนวโน้มความถี่มีนัยสำคัญ (p < 0.05) หากไม่มีนัยสำคัญจะใช้ค่าเฉลี่ยรายเดือนที่เกิดจริงแทน และค่าพยากรณ์แต่ละเดือนจะไม่เกินจำนวนสูงสุดต่อเดือนที่เคยเกิดจริง
                         - **Priority Score**: คะแนนรวมที่ถ่วงน้ำหนักระหว่าง 'การคาดการณ์เหตุรุนแรง', 'แนวโน้มความถี่ที่เพิ่มขึ้น', และ 'แนวโน้มสัดส่วนความรุนแรงที่เพิ่มขึ้น'
                         - **p(ถี่↑)** และ **p(รุนแรง↑)**: ค่า p-value ยิ่งน้อย (เช่น < 0.05) ยิ่งหมายความว่าแนวโน้มที่เพิ่มขึ้นนั้นมีนัยสำคัญทางสถิติ
                         """)
