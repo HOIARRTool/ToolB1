@@ -435,7 +435,13 @@ def tr_dataframe(data, column_config=None):
             for k in ("label", "help"):
                 if isinstance(new_val.get(k), str):
                     new_val[k] = tr(new_val[k])
+            # Config without its own label (e.g. NumberColumn(format=...)): the header shows
+            # the column name, so use the translated column name as the label
+            if not new_val.get("label") and isinstance(key, str) and _THAI.search(key):
+                new_val["label"] = tr(key)
             cfg[key] = new_val
+        elif val is None and isinstance(key, str) and _THAI.search(key):
+            cfg[key] = st.column_config.Column(tr(key))
     for col in df.columns:
         name = str(col)
         if col not in cfg and _THAI.search(name):
