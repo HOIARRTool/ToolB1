@@ -108,11 +108,56 @@ def column_config_for(cols) -> dict:
 
 
 UI_TEXT = {
+    # ---------- Admin page / data loading ----------
+    "adm_header": {"th": "อัปโหลดไฟล์รายงานอุบัติการณ์ (.csv)", "en": "Upload Incident Report File (.csv)"},
+    "adm_instructions": {
+        "th": """<div style="font-size:16px"><ul>
+<li>เข้าสู่ระบบ <b>HRMS</b> ด้วยสิทธิ์ <b>Admin</b></li>
+<li>ไปที่เมนู <b>‘รายงาน’</b> > <b>‘การส่งออกข้อมูลรายงานอุบัติการณ์ขององค์กร (Excel File)’</b></li>
+<li>บันทึกเป็น <b>CSV UTF-8</b> แล้วอัปโหลดด้านล่าง</li>
+<li>✅ ถ้าไม่อัปโหลด สามารถกดปุ่ม <i>ใช้ไฟล์ตัวอย่าง</i> เพื่อโหลด <code>{sample}</code> มาใช้</li>
+</ul></div>""",
+        "en": """<div style="font-size:16px"><ul>
+<li>Log in to <b>HRMS</b> with <b>Admin</b> rights</li>
+<li>Go to <b>‘Reports’</b> > <b>‘Export organization incident report data (Excel File)’</b></li>
+<li>Save as <b>CSV UTF-8</b> and upload it below</li>
+<li>✅ Without uploading, you can click <i>Use sample file</i> to load <code>{sample}</code></li>
+</ul></div>""",
+    },
+    "adm_uploader": {"th": "เลือกไฟล์ของคุณที่นี่ (.csv)", "en": "Choose your file here (.csv)"},
+    "adm_use_sample": {"th": "⬇️ ใช้ไฟล์ตัวอย่าง ({sample})", "en": "⬇️ Use sample file ({sample})"},
+    "adm_reset": {"th": "🧹 ล้างข้อมูลที่บันทึกไว้", "en": "🧹 Clear saved data"},
+    "adm_process": {"th": "✅ ประมวลผลและบันทึกไฟล์ที่อัปโหลด", "en": "✅ Process and save the uploaded file"},
+    "adm_reset_ok": {"th": "ล้างไฟล์ข้อมูลที่บันทึกไว้และ cache แล้ว", "en": "Saved data file and cache cleared"},
+    "adm_reading": {"th": "กำลังอ่านไฟล์ที่อัปโหลด...", "en": "Reading the uploaded file..."},
+    "adm_read_ok": {"th": "อ่านไฟล์ที่อัปโหลดสำเร็จ — {n:,} แถว", "en": "Uploaded file read — {n:,} rows"},
+    "adm_read_fail": {"th": "อ่านไฟล์ที่อัปโหลดไม่สำเร็จ", "en": "Could not read the uploaded file"},
+    "adm_processing": {"th": "กำลังประมวลผลข้อมูล...", "en": "Processing data..."},
+    "adm_process_fail": {"th": "ประมวลผลไม่สำเร็จ (ข้อมูลว่างหรือรูปแบบไม่ถูกต้อง)",
+                         "en": "Processing failed (empty data or invalid format)"},
+    "adm_loading_sample": {"th": "กำลังโหลดไฟล์ตัวอย่าง {sample} ...", "en": "Loading sample file {sample} ..."},
+    "adm_sample_fail": {"th": "โหลดไฟล์ตัวอย่าง {sample} ไม่สำเร็จ", "en": "Could not load sample file {sample}"},
+    "adm_sample_ok": {"th": "โหลดได้ {n:,} แถว จาก {source}", "en": "Loaded {n:,} rows from {source}"},
+    "adm_hint": {"th": "📎 อัปโหลดไฟล์ .csv หรือกด “ใช้ไฟล์ตัวอย่าง ({sample})” ด้านบน",
+                 "en": "📎 Upload a .csv file or click “Use sample file ({sample})” above"},
+    "note_upload": {"th": "จากไฟล์ที่อัปโหลด", "en": "from the uploaded file"},
+    "url_is_html": {"th": "URL ที่ให้เป็นหน้า HTML (น่าจะเป็นลิงก์แบบ blob/) กรุณาใช้ลิงก์แบบ raw.githubusercontent.com",
+                    "en": "The URL returned an HTML page (probably a blob/ link). Please use a raw.githubusercontent.com link"},
+    "url_load_fail": {"th": "โหลด CSV จาก GitHub ไม่สำเร็จ", "en": "Could not load the CSV from GitHub"},
+    "missing_cols": {"th": "ไม่พบคอลัมน์จำเป็น", "en": "Required columns not found"},
+    "no_valid_code": {"th": "ไม่พบ Incident code ที่ถูกต้องหลังกรอง", "en": "No valid incident code found after filtering"},
+    "no_valid_date": {"th": "ไม่มีแถวที่วันที่ถูกต้อง", "en": "No rows with a valid date"},
+    "privacy_fail_save": {"th": "❌ Privacy check failed: ยังพบ HN {n} ตำแหน่ง ระบบจะไม่บันทึกข้อมูล",
+                          "en": "❌ Privacy check failed: {n} HN occurrences still found; the data will not be saved"},
+    "privacy_fail": {"th": "❌ Privacy check failed: ยังพบ HN {n} ตำแหน่ง", "en": "❌ Privacy check failed: {n} HN occurrences still found"},
+    "anon_fail": {"th": "❌ การปกปิดข้อมูลส่วนบุคคลไม่สำเร็จ", "en": "❌ Anonymization of personal data failed"},
+    "save_ok": {"th": "บันทึกข้อมูลสำเร็จ ({n:,} แถว) {note}", "en": "Data saved ({n:,} rows) {note}"},
+    "save_fail": {"th": "บันทึกข้อมูลล้มเหลว", "en": "Saving data failed"},
     # ---------- Data source captions (all dashboard pages) ----------
     "src_parquet": {"th": "แหล่งข้อมูล: พาร์เก็ตที่บันทึกไว้ • {n:,} แถว", "en": "Data source: saved parquet • {n:,} rows"},
     "src_github": {"th": "แหล่งข้อมูล: GitHub RAW (auto-fallback) • {n:,} แถว", "en": "Data source: GitHub RAW (auto-fallback) • {n:,} rows"},
-    "src_none_try_github": {"th": "ยังไม่มีข้อมูลที่บันทึกไว้ จะพยายามโหลดจาก GitHub (Validate.csv)",
-                            "en": "No saved data yet; trying to load from GitHub (Validate.csv)"},
+    "src_none_try_github": {"th": "ยังไม่มีข้อมูลที่บันทึกไว้ จะโหลดไฟล์ตัวอย่าง (Validate.csv)",
+                            "en": "No saved data yet; loading the sample file (Validate_EN.csv)"},
     "src_github_fail": {"th": "โหลดจาก GitHub ไม่สำเร็จ กรุณาไปหน้า Admin เพื่ออัปโหลด/กดดึงจาก GitHub",
                         "en": "Could not load from GitHub. Please go to the Admin page to upload or fetch from GitHub"},
     "src_process_fail": {"th": "ประมวลผลไฟล์จาก GitHub ไม่สำเร็จ", "en": "Could not process the file from GitHub"},
@@ -278,6 +323,45 @@ def _safe_get_default_csv_url() -> str:
 
 DEFAULT_CSV_URL = _safe_get_default_csv_url()
 
+
+def _safe_get_setting(key: str, default: str) -> str:
+    try:
+        return st.secrets[key]
+    except Exception:
+        pass
+    return os.environ.get(key) or default
+
+
+# English sample file (set DEFAULT_CSV_URL_EN in Render to override)
+DEFAULT_CSV_URL_EN = _safe_get_setting(
+    "DEFAULT_CSV_URL_EN",
+    "https://raw.githubusercontent.com/HOIARRTool/ToolB1/main/Validate_EN.csv",
+)
+
+# Sample data per UI language: a file next to app.py is used first; the URL is the backup
+SAMPLE_DATA = {
+    "th": {"file": "Validate.csv", "url": DEFAULT_CSV_URL},
+    "en": {"file": "Validate_EN.csv", "url": DEFAULT_CSV_URL_EN},
+}
+
+
+def load_sample_dataframe(lang: str):
+    """
+    Load the sample incident file for the given language.
+    Returns (DataFrame, source description). Looks for a local file in the app folder
+    first (e.g. Validate_EN.csv committed to the same repo as app.py), then the URL.
+    """
+    info = SAMPLE_DATA.get(lang, SAMPLE_DATA["th"])
+    candidates = [Path(__file__).resolve().parent / info["file"], Path(info["file"])]
+    for p in candidates:
+        if p.is_file():
+            try:
+                df = pd.read_csv(p, keep_default_na=False, encoding="utf-8-sig")
+                return df, f"{info['file']} (local)"
+            except Exception as e:
+                st.error(f"Could not read {p.name}: {e}")
+    return load_csv_from_url_fallback(info["url"]), info["url"]
+
 # ==============================================================================
 # English CSV support: map English column headers back to the internal Thai names
 # so the same processing works for both the Thai and English (Validate_EN.csv) files
@@ -342,11 +426,11 @@ def load_csv_from_url_fallback(url: str) -> pd.DataFrame:
         df = pd.read_csv(url, keep_default_na=False, encoding='utf-8-sig')
         # กันกรณีเผลอใช้ลิงก์ blob แล้วได้ HTML แทน CSV
         if df.shape[1] == 1 and df.columns[0].startswith("<!DOCTYPE"):
-            st.error("URL ที่ให้เป็นหน้า HTML (น่าจะเป็นลิงก์แบบ blob/) กรุณาใช้ลิงก์แบบ raw.githubusercontent.com")
+            st.error(t("url_is_html"))
             return pd.DataFrame()
         return df
     except Exception as e:
-        st.error(f"โหลด CSV จาก GitHub ไม่สำเร็จ: {e}")
+        st.error(f"{t('url_load_fail')} ({url}): {e}")
         return pd.DataFrame()
 
 def process_incident_dataframe(df_raw: pd.DataFrame) -> pd.DataFrame:
@@ -362,7 +446,7 @@ def process_incident_dataframe(df_raw: pd.DataFrame) -> pd.DataFrame:
     required_source_cols = ["รหัส: เรื่องอุบัติการณ์", "วันที่เกิดอุบัติการณ์", "ความรุนแรง"]
     missing_source_cols = [c for c in required_source_cols if c not in df.columns]
     if missing_source_cols:
-        st.error(f"ไม่พบคอลัมน์จำเป็น: {', '.join(missing_source_cols)}")
+        st.error(f"{t('missing_cols')}: {', '.join(missing_source_cols)}")
         return pd.DataFrame()
 
     # -------- จัดรูปคอลัมน์หลัก --------
@@ -371,7 +455,7 @@ def process_incident_dataframe(df_raw: pd.DataFrame) -> pd.DataFrame:
     df['Incident'] = df['รหัส: เรื่องอุบัติการณ์'].astype(str).str.split(':', n=1).str[0].str.strip()
     df = df[df['Incident'] != ''].copy()
     if df.empty:
-        st.error("ไม่พบ Incident code ที่ถูกต้องหลังกรอง")
+        st.error(t("no_valid_code"))
         return pd.DataFrame()
 
     df['ชื่ออุบัติการณ์ความเสี่ยง'] = df['รหัส: เรื่องอุบัติการณ์'].astype(str).str.split(':', n=1).str[1].str.strip()
@@ -399,7 +483,7 @@ def process_incident_dataframe(df_raw: pd.DataFrame) -> pd.DataFrame:
     df['Occurrence Date'] = pd.to_datetime(df['Occurrence Date'], dayfirst=True, errors='coerce')
     df.dropna(subset=['Occurrence Date'], inplace=True)
     if df.empty:
-        st.error("ไม่มีแถวที่วันที่ถูกต้อง")
+        st.error(t("no_valid_date"))
         return pd.DataFrame()
 
     # -------- Impact/Frequency/Risk --------
@@ -469,10 +553,7 @@ def save_processed(df: pd.DataFrame, note: str = ""):
         residual_hits = residual_hn_locations(df_safe)
 
         if residual_hits:
-            st.error(
-                f"❌ Privacy check failed: ยังพบ HN "
-                f"{len(residual_hits)} ตำแหน่ง ระบบจะไม่บันทึกข้อมูล"
-            )
+            st.error(t("privacy_fail_save").format(n=len(residual_hits)))
             return False
 
         df_safe.to_parquet(PERSISTED_DATA_PATH, index=False)
@@ -482,13 +563,11 @@ def save_processed(df: pd.DataFrame, note: str = ""):
         except Exception:
             pass
 
-        st.success(
-            f"บันทึกข้อมูลสำเร็จ ({len(df_safe):,} แถว) {note}"
-        )
+        st.success(t("save_ok").format(n=len(df_safe), note=note))
         return True
 
     except Exception as e:
-        st.error(f"บันทึกข้อมูลล้มเหลว: {e}")
+        st.error(f"{t('save_fail')}: {e}")
         return False
 
         # ✅ เคลียร์ cache ของ parquet เพื่อให้ dashboard ใช้ข้อมูลใหม่ทันที
@@ -1671,7 +1750,7 @@ def process_incident_dataframe(df_raw: pd.DataFrame) -> pd.DataFrame:
     if missing_source_cols:
         try:
             import streamlit as st
-            st.error(f"ไม่พบคอลัมน์จำเป็น: {', '.join(missing_source_cols)}")
+            st.error(f"{t('missing_cols')}: {', '.join(missing_source_cols)}")
         except Exception:
             pass
         return pd.DataFrame()
@@ -1687,7 +1766,7 @@ def process_incident_dataframe(df_raw: pd.DataFrame) -> pd.DataFrame:
     df = df[df['Incident'] != ''].copy()
     if df.empty:
         try:
-            st.error("ไม่พบ Incident code ที่ถูกต้องหลังกรอง")
+            st.error(t("no_valid_code"))
         except Exception:
             pass
         return pd.DataFrame()
@@ -1720,7 +1799,7 @@ def process_incident_dataframe(df_raw: pd.DataFrame) -> pd.DataFrame:
     df.dropna(subset=['Occurrence Date'], inplace=True)
     if df.empty:
         try:
-            st.error("ไม่มีแถวที่วันที่ถูกต้อง")
+            st.error(t("no_valid_date"))
         except Exception:
             pass
         return pd.DataFrame()
@@ -1807,16 +1886,11 @@ def process_incident_dataframe(df_raw: pd.DataFrame) -> pd.DataFrame:
         residual_hits = residual_hn_locations(df)
     
         if residual_hits:
-            st.error(
-                f"❌ Privacy check failed: "
-                f"ยังพบ HN {len(residual_hits)} ตำแหน่ง"
-            )
+            st.error(t("privacy_fail").format(n=len(residual_hits)))
             return pd.DataFrame()
     
     except Exception as e:
-        st.error(
-            f"❌ การปกปิดข้อมูลส่วนบุคคลไม่สำเร็จ: {e}"
-        )
+        st.error(f"{t('anon_fail')}: {e}")
         return pd.DataFrame()
     return df
 
@@ -1825,88 +1899,76 @@ def process_incident_dataframe(df_raw: pd.DataFrame) -> pd.DataFrame:
 # โครงสร้างหลักของโปรแกรม แบ่งการทำงานออกเป็นส่วนๆ คือหน้าสำหรับผู้ดูแล และหน้าแดชบอร์ด
 # ==============================================================================
 def display_admin_page():
-    st.title("🔑 Admin: Data Upload")
-    st.header("อัปโหลดไฟล์รายงานอุบัติการณ์ (.csv)")
+    lang = ui_lang()
+    sample_file = SAMPLE_DATA[lang]["file"]
 
-    st.markdown("""
-    <div style="font-size:16px">
-      <ul>
-        <li>เข้าสู่ระบบ <b>HRMS</b> ด้วยสิทธิ์ <b>Admin</b></li>
-        <li>ไปที่เมนู <b>‘รายงาน’</b> > <b>‘การส่งออกข้อมูลรายงานอุบัติการณ์ขององค์กร (Excel File)’</b></li>
-        <li>บันทึกเป็น <b>CSV UTF-8</b> แล้วอัปโหลดด้านล่าง</li>
-        <li>✅ ถ้าไม่อัปโหลด สามารถกดปุ่ม <i>ใช้ไฟล์จาก GitHub</i> เพื่อดึง <code>Validate.csv</code> (RAW) มาใช้</li>
-      </ul>
-    </div>
-    """, unsafe_allow_html=True)
+    st.title("🔑 Admin: Data Upload")
+    st.header(t("adm_header"))
+    st.markdown(t("adm_instructions").format(sample=sample_file), unsafe_allow_html=True)
 
     c1, c2, c3 = st.columns([1.2, 1, 1])
     with c1:
-        uploaded_file = st.file_uploader("เลือกไฟล์ของคุณที่นี่ (.csv)", type=[".csv"])
+        uploaded_file = st.file_uploader(t("adm_uploader"), type=[".csv"])
     with c2:
-        use_github = st.button("⬇️ ใช้ไฟล์จาก GitHub (Validate.csv)")
+        use_github = st.button(t("adm_use_sample").format(sample=sample_file))
     with c3:
-        reset_cache = st.button("🧹 ล้างข้อมูลที่บันทึกไว้")
-    
+        reset_cache = st.button(t("adm_reset"))
+
     process_upload = st.button(
-        "✅ ประมวลผลและบันทึกไฟล์ที่อัปโหลด",
+        t("adm_process"),
         disabled=(uploaded_file is None),
         use_container_width=True
     )
 
-    # ล้างพาร์เก็ตเก่า + ล้าง Streamlit cache
+    # Clear saved parquet + Streamlit cache
     if reset_cache:
-        # 1) ลบไฟล์ parquet เก่าที่บันทึกไว้
         if PERSISTED_DATA_PATH.exists():
             PERSISTED_DATA_PATH.unlink(missing_ok=True)
-    
-        # 2) ล้าง cache ของฟังก์ชันโหลด parquet
         try:
             load_persisted_data_cached.clear()
+            load_csv_from_url_fallback.clear()
         except Exception:
             pass
-    
-        # 3) แจ้งผลและ rerun หน้าเว็บ เพื่อไม่ให้ข้อมูลเก่าค้างบนจอ
-        st.success("ล้างไฟล์ข้อมูลที่บันทึกไว้และ cache แล้ว")
+        st.success(t("adm_reset_ok"))
         st.rerun()
 
-    # เส้นทางที่ 1: อัปโหลดไฟล์
+    # Route 1: uploaded file
     if process_upload and uploaded_file is not None:
-        with st.spinner("กำลังอ่านไฟล์ที่อัปโหลด..."):
+        with st.spinner(t("adm_reading")):
             try:
                 uploaded_file.seek(0)
                 df_raw = pd.read_csv(uploaded_file, keep_default_na=False, encoding='utf-8-sig', engine='python')
-                st.success(f"อ่านไฟล์ที่อัปโหลดสำเร็จ — {len(df_raw):,} แถว")
+                st.success(t("adm_read_ok").format(n=len(df_raw)))
             except Exception as e:
-                st.error(f"อ่านไฟล์ที่อัปโหลดไม่สำเร็จ: {e}")
+                st.error(f"{t('adm_read_fail')}: {e}")
                 return
-        with st.spinner("กำลังประมวลผลข้อมูล..."):
+        with st.spinner(t("adm_processing")):
             df = process_incident_dataframe(df_raw)
             if df.empty:
-                st.error("ประมวลผลไม่สำเร็จ (ข้อมูลว่างหรือรูปแบบไม่ถูกต้อง)")
+                st.error(t("adm_process_fail"))
                 return
-            save_processed(df, note="จากไฟล์ที่อัปโหลด")
+            save_processed(df, note=t("note_upload"))
             st.dataframe(df.head(10), use_container_width=True, hide_index=True)
         return
 
-    # เส้นทางที่ 2: ยังไม่อัปโหลดแต่กดใช้ GitHub
+    # Route 2: sample file for the selected language (local file first, then GitHub)
     if use_github:
-        with st.spinner("กำลังดึง CSV จาก GitHub (RAW) ..."):
-            df_raw = load_csv_from_url_fallback(DEFAULT_CSV_URL)
+        with st.spinner(t("adm_loading_sample").format(sample=sample_file)):
+            df_raw, source = load_sample_dataframe(lang)
             if df_raw.empty:
-                st.error("โหลดไฟล์จาก GitHub ไม่สำเร็จ")
+                st.error(t("adm_sample_fail").format(sample=sample_file))
                 return
-            st.info(f"โหลดจาก GitHub ได้ {len(df_raw):,} แถว")
-        with st.spinner("กำลังประมวลผลข้อมูล..."):
+            st.info(t("adm_sample_ok").format(n=len(df_raw), source=source))
+        with st.spinner(t("adm_processing")):
             df = process_incident_dataframe(df_raw)
             if df.empty:
-                st.error("ประมวลผลไม่สำเร็จ (ข้อมูลว่างหรือรูปแบบไม่ถูกต้อง)")
+                st.error(t("adm_process_fail"))
                 return
-            save_processed(df, note="จาก GitHub RAW")
+            save_processed(df, note=f"({source})")
             st.dataframe(df.head(10), use_container_width=True, hide_index=True)
         return
 
-    # ไม่อัปโหลด/ไม่กดอะไร — แค่แนะนำปุ่ม
-    st.info("📎 อัปโหลดไฟล์ .csv หรือกด “ใช้ไฟล์จาก GitHub (Validate.csv)” ด้านบน")
+    st.info(t("adm_hint").format(sample=sample_file))
        
 def display_executive_dashboard():
     # ✅ บันทึก visit แค่ 1 ครั้งต่อ session ไม่ใช่ทุกครั้งที่ Streamlit rerun
@@ -2037,7 +2099,7 @@ def display_executive_dashboard():
         except FileNotFoundError:
             st.warning(t("src_none_try_github"))
     
-            df_raw = load_csv_from_url_fallback(DEFAULT_CSV_URL)
+            df_raw, _src = load_sample_dataframe(ui_lang())
             if df_raw.empty:
                 st.error(t("src_github_fail"))
                 return
