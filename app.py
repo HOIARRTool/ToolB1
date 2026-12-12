@@ -412,6 +412,27 @@ def normalize_incident_columns(df: pd.DataFrame) -> pd.DataFrame:
     return df.rename(columns={k: v for k, v in EN_TO_TH_COLUMNS.items() if k in df.columns})
 
 
+# ------------------------------------------------------------------------------
+# Rule-based de-identification for ENGLISH text (lightweight, no ML model):
+# person names that follow a title (Mr./Mrs./Ms./Miss/Dr./Prof./Nurse ...) are masked as [NAME].
+# Names without a title are NOT detected; the Thai NER model is used for Thai text.
+# ------------------------------------------------------------------------------
+_EN_NAME_PATTERN = re.compile(
+    r"\b(Mr|Mrs|Ms|Miss|Mx|Dr|Prof|Professor|Doctor|Nurse|Sir|Madam)(\.?)\s+"
+    r"(?!\[NAME\])"                                   # already masked
+    r"([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){0,2})"  # 1-3 capitalized words
+)
+_HN_PATTERN = re.compile(r"HN\s*[:.\-#]?\s*\d+", flags=re.IGNORECASE)
+
+
+def deidentify_english_text(text) -> str:
+    """Mask HN numbers and titled person names in English free text."""
+    s = str(text)
+    s = _HN_PATTERN.sub("[HN_REDACTED]", s)
+    s = _EN_NAME_PATTERN.sub(lambda m: f"{m.group(1)}{m.group(2)} [NAME]", s)
+    return s
+
+
 def is_pending_correction(status) -> bool:
     s = str(status)
     return ("รอแก้ไข" in s) or ("pending correction" in s.lower())
@@ -1869,18 +1890,16 @@ def process_incident_dataframe(df_raw: pd.DataFrame) -> pd.DataFrame:
 
     # ---------------- Anonymize ----------------
     try:
-        # The Thai NER model is slow and memory-heavy on Render. For English files
-        # (e.g. Validate_EN.csv, where patient names are already masked as [NAME])
-        # it is skipped; HN numbers are still redacted by regex and redact_hn_dataframe below.
+        # The Thai NER model cannot detect English names and is slow/memory-heavy on Render.
+        # For English text, rule-based de-identification is used instead (HN + titled names);
+        # redact_hn_dataframe and the residual HN check below still apply to all columns.
         texts = df["รายละเอียดการเกิด"].astype(str) if "รายละเอียดการเกิด" in df.columns else pd.Series([], dtype=str)
         n_thai = int(texts.str.count(r"[\u0E00-\u0E7F]").sum())
         n_latin = int(texts.str.count(r"[A-Za-z]").sum())
         is_english_text = (n_thai + n_latin) > 0 and n_thai / (n_thai + n_latin) < 0.2
 
         if is_english_text:
-            df["รายละเอียดการเกิด_Anonymized"] = texts.apply(
-                lambda x: re.sub(r'HN\s*[:.\-#]?\s*\d+', '[HN_REDACTED]', x, flags=re.IGNORECASE)
-            )
+            df["รายละเอียดการเกิด_Anonymized"] = texts.apply(deidentify_english_text)
         else:
             ner_model = load_ner_model()
             df = anonymize_column(
