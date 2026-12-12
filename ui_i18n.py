@@ -230,6 +230,12 @@ PHRASES = {
     "แสดง Top-N:": "Show Top-N:",
     "แสดงเฉพาะรหัสที่มีนัยสำคัญ (ถี่↑ และ/หรือ รุนแรง↑)": "Show only significant codes (frequency↑ and/or severity↑)",
     "คาดการณ์ 'รุนแรง'": "Expected 'severe'",
+    "คาดการณ์ทั้งหมด": "Expected total",
+    "- **คาดการณ์ทั้งหมด / คาดการณ์ 'รุนแรง'": "- **Expected total / Expected 'severe'",
+    ")**: คาดการณ์จำนวนเหตุการณ์ทั้งหมด และเหตุการณ์รุนแรง (ระดับ 3–5) ที่จะเกิดขึ้นในอีก":
+        ")**: expected number of all events and of severe events (levels 3–5) in the next",
+    "- **การจำกัดค่าพยากรณ์**: ใช้เส้นแนวโน้มเฉพาะเมื่อแนวโน้มความถี่มีนัยสำคัญ (p < 0.05) หากไม่มีนัยสำคัญจะใช้ค่าเฉลี่ยรายเดือนที่เกิดจริงแทน และค่าพยากรณ์แต่ละเดือนจะไม่เกินจำนวนสูงสุดต่อเดือนที่เคยเกิดจริง":
+        "- **Forecast constraints**: the trend is extrapolated only when the frequency trend is statistically significant (p < 0.05); otherwise the observed mean monthly count is used, and each monthly forecast is capped at the highest monthly count observed",
     "เดือนที่วิเคราะห์": "Months analyzed",
     "ครั้งสะสม": "Cumulative count",
     "เท่าความถี่/เดือน": "Frequency factor/month",
