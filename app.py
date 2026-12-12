@@ -5,6 +5,13 @@ from analytics import log_visit, log_button_click
 import streamlit as st
 import os
 st.set_page_config(layout="wide") 
+
+# English display layer for dashboard pages (see ui_i18n.py). If the file is missing, the app still runs in Thai.
+try:
+    import ui_i18n
+    ui_i18n.install()
+except Exception as _i18n_error:
+    ui_i18n = None
 from tqdm import tqdm
 from anonymizer import (
     load_ner_model,
@@ -92,6 +99,7 @@ COLUMN_LABELS = {
     "รายละเอียดการเกิด_Anonymized": {"th": "รายละเอียดการเกิด (ปกปิดข้อมูล)", "en": "Incident Details (Anonymized)"},
     "Resulting Actions": {"th": "Resulting Actions", "en": "Resulting Actions"},
     "Incident": {"th": "Incident", "en": "Incident"},
+    "Sentinel Event Name": {"th": "ชื่อ Sentinel Event", "en": "Sentinel Event Name"},
 }
 
 
@@ -108,6 +116,16 @@ def column_config_for(cols) -> dict:
 
 
 UI_TEXT = {
+    # ---------- Sentinel Events & Top 10 page ----------
+    "se_title": {"th": "รายการ Sentinel Events ที่ตรวจพบ", "en": "Detected Sentinel Events"},
+    "se_none": {"th": "ไม่พบ Sentinel Events ในช่วงเวลาที่เลือก", "en": "No Sentinel Events found in the selected period"},
+    "se_cannot_check": {"th": "ไม่สามารถตรวจสอบ Sentinel Events ได้ (ไฟล์ Sentinel2024.xlsx อาจไม่มีข้อมูล)",
+                        "en": "Sentinel Events could not be checked (Sentinel2024.xlsx may be missing or empty)"},
+    "top10_title": {"th": "Top 10 อุบัติการณ์ (ตามความถี่)", "en": "Top 10 Incidents (by Frequency)"},
+    "top10_code": {"th": "รหัส", "en": "Code"},
+    "top10_name": {"th": "ชื่ออุบัติการณ์", "en": "Incident Name"},
+    "top10_count": {"th": "จำนวนครั้ง", "en": "Count"},
+    "top10_fail": {"th": "ไม่สามารถแสดง Top 10 อุบัติการณ์ได้", "en": "Unable to display the Top 10 incidents"},
     # ---------- Admin page / data loading ----------
     "adm_header": {"th": "อัปโหลดไฟล์รายงานอุบัติการณ์ (.csv)", "en": "Upload Incident Report File (.csv)"},
     "adm_instructions": {
@@ -410,27 +428,6 @@ def normalize_incident_columns(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     df.columns = [str(c).strip() for c in df.columns]
     return df.rename(columns={k: v for k, v in EN_TO_TH_COLUMNS.items() if k in df.columns})
-
-
-# ------------------------------------------------------------------------------
-# Rule-based de-identification for ENGLISH text (lightweight, no ML model):
-# person names that follow a title (Mr./Mrs./Ms./Miss/Dr./Prof./Nurse ...) are masked as [NAME].
-# Names without a title are NOT detected; the Thai NER model is used for Thai text.
-# ------------------------------------------------------------------------------
-_EN_NAME_PATTERN = re.compile(
-    r"\b(Mr|Mrs|Ms|Miss|Mx|Dr|Prof|Professor|Doctor|Nurse|Sir|Madam)(\.?)\s+"
-    r"(?!\[NAME\])"                                   # already masked
-    r"([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){0,2})"  # 1-3 capitalized words
-)
-_HN_PATTERN = re.compile(r"HN\s*[:.\-#]?\s*\d+", flags=re.IGNORECASE)
-
-
-def deidentify_english_text(text) -> str:
-    """Mask HN numbers and titled person names in English free text."""
-    s = str(text)
-    s = _HN_PATTERN.sub("[HN_REDACTED]", s)
-    s = _EN_NAME_PATTERN.sub(lambda m: f"{m.group(1)}{m.group(2)} [NAME]", s)
-    return s
 
 
 def is_pending_correction(status) -> bool:
@@ -1687,6 +1684,9 @@ colors2 = np.array([["#e1f5fe", "#f6c8b6", "#dd191d", "#dd191d", "#dd191d", "#dd
                     ["#e1f5fe", "#f6c8b6", "#f6c8b6", "#f6c8b6", "#f6c8b6", "#f6c8b6", "#f6c8b6"],
                     ["#e1f5fe", "#e1f5fe", "#e1f5fe", "#e1f5fe", "#e1f5fe", "#e1f5fe", "#e1f5fe"]])
 def display_user_guide():
+    if ui_lang() == "en" and ui_i18n is not None:
+        ui_i18n.display_user_guide_en()
+        return
     st.markdown("<h2 style='color: #001f3f;'>คู่มือการใช้งาน HOIA-RR Tool</h2>", unsafe_allow_html=True)
     st.markdown("---")
 
@@ -1770,7 +1770,6 @@ def process_incident_dataframe(df_raw: pd.DataFrame) -> pd.DataFrame:
     missing_source_cols = [c for c in required_source_cols if c not in df_raw.columns]
     if missing_source_cols:
         try:
-            import streamlit as st
             st.error(f"{t('missing_cols')}: {', '.join(missing_source_cols)}")
         except Exception:
             pass
@@ -1891,15 +1890,21 @@ def process_incident_dataframe(df_raw: pd.DataFrame) -> pd.DataFrame:
     # ---------------- Anonymize ----------------
     try:
         # The Thai NER model cannot detect English names and is slow/memory-heavy on Render.
-        # For English text, rule-based de-identification is used instead (HN + titled names);
+        # For English text, anonymizer.py applies rule-based de-identification instead (HN + titled names);
         # redact_hn_dataframe and the residual HN check below still apply to all columns.
         texts = df["รายละเอียดการเกิด"].astype(str) if "รายละเอียดการเกิด" in df.columns else pd.Series([], dtype=str)
-        n_thai = int(texts.str.count(r"[\u0E00-\u0E7F]").sum())
+        n_thai = int(texts.str.count("[\u0E00-\u0E7F]").sum())
         n_latin = int(texts.str.count(r"[A-Za-z]").sum())
         is_english_text = (n_thai + n_latin) > 0 and n_thai / (n_thai + n_latin) < 0.2
 
         if is_english_text:
-            df["รายละเอียดการเกิด_Anonymized"] = texts.apply(deidentify_english_text)
+            df = anonymize_column(
+                df,
+                text_col="รายละเอียดการเกิด",
+                ner_model=None,
+                out_col="รายละเอียดการเกิด_Anonymized",
+                mode="english_rules"
+            )
         else:
             ner_model = load_ner_model()
             df = anonymize_column(
@@ -2581,7 +2586,7 @@ def display_executive_dashboard():
             st.warning(t("rm_missing_cols"))
             
     elif selected_analysis == "Sentinel Events & Top 10":
-        st.markdown("<h4 style='color: #001f3f;'>รายการ Sentinel Events ที่ตรวจพบ</h4>", unsafe_allow_html=True)
+        st.markdown(f"<h4 style='color: #001f3f;'>{t('se_title')}</h4>", unsafe_allow_html=True)
         # ✅ แก้ไข: ใช้ df_filtered ที่ผ่านการกรองตามช่วงเวลาแล้ว
         if 'sentinel_composite_keys' in globals() and sentinel_composite_keys and 'Sentinel code for check' in df_filtered.columns:
             sentinel_events = df_filtered[df_filtered['Sentinel code for check'].isin(sentinel_composite_keys)].copy()
@@ -2598,14 +2603,13 @@ def display_executive_dashboard():
                     display_sentinel_cols.insert(2, 'Sentinel Event Name')
                 final_display_cols = [col for col in display_sentinel_cols if col in sentinel_events.columns]
                 st.dataframe(sentinel_events[final_display_cols], use_container_width=True, hide_index=True,
-                             column_config={
-                                 "Occurrence Date": st.column_config.DatetimeColumn("วันที่เกิด", format="DD/MM/YYYY")})
+                             column_config=column_config_for(final_display_cols))
             else:
-                st.info("ไม่พบ Sentinel Events ในช่วงเวลาที่เลือก")
+                st.info(t("se_none"))
         else:
-            st.warning("ไม่สามารถตรวจสอบ Sentinel Events ได้ (ไฟล์ Sentinel2024.xlsx อาจไม่มีข้อมูล)")
+            st.warning(t("se_cannot_check"))
         st.markdown("---")
-        st.subheader("Top 10 อุบัติการณ์ (ตามความถี่)")
+        st.subheader(t("top10_title"))
 
         if not df_freq.empty:
             df_freq_top10 = df_freq.nlargest(10, 'count')
@@ -2616,15 +2620,15 @@ def display_executive_dashboard():
             st.dataframe(
                 df_freq_top10[['Incident', 'ชื่ออุบัติการณ์ความเสี่ยง', 'count']],
                 column_config={
-                    "Incident": "รหัส",
-                    "ชื่ออุบัติการณ์ความเสี่ยง": "ชื่ออุบัติการณ์",
-                    "count": st.column_config.NumberColumn("จำนวนครั้ง", format="%d")
+                    "Incident": t("top10_code"),
+                    "ชื่ออุบัติการณ์ความเสี่ยง": t("top10_name"),
+                    "count": st.column_config.NumberColumn(t("top10_count"), format="%d")
                 },
                 use_container_width=True,
                 hide_index=True
             )
         else:
-            st.warning("ไม่สามารถแสดง Top 10 อุบัติการณ์ได้")
+            st.warning(t("top10_fail"))
             
     elif selected_analysis == "Sankey: ภาพรวม":
         st.markdown("<h4 style='color: #001f3f;'>Sankey Diagram: ภาพรวม</h4>", unsafe_allow_html=True)
