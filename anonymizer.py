@@ -3,8 +3,8 @@ import re
 from pathlib import Path
 
 import streamlit as st
-from transformers import pipeline, AutoTokenizer, AutoModelForTokenClassification
-from huggingface_hub import snapshot_download
+# transformers / huggingface_hub are imported lazily inside load_ner_model(),
+# so English mode and app start-up never load PyTorch into memory.
 
 # ====== ค่าตัวแทนเมื่อปกปิดข้อมูล / Replacement tokens ======
 ENTITY_TO_ANONYMIZED_TOKEN_MAP = {
@@ -167,6 +167,9 @@ def load_ner_model():
     ) as status:
 
         try:
+            from huggingface_hub import snapshot_download
+            from transformers import pipeline, AutoTokenizer, AutoModelForTokenClassification
+
             local_dir = Path("model")
 
             if (
